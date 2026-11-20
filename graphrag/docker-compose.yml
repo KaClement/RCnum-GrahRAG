@@ -1,0 +1,159 @@
+name: rcnum-graphrag
+
+# Traces of the agent and MCP server, sent over OTLP/HTTP to MLflow (OTEL_SDK_DISABLED=true turns them off).
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://mlflow:5000}
+  OTEL_EXPORTER_OTLP_TRACES_HEADERS: x-mlflow-experiment-id=${MLFLOW_EXPERIMENT_ID:-0}
+  OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
+
+services:
+  # Read-only SPARQL endpoint. The image *is* the data release:
+  # `make kg-image` builds rcnum-kg:<release id> and records it in .env.
+  kg:
+    image: rcnum-kg:${KG_RELEASE:?KG_RELEASE not set - run `make kg-image` first}
+    ports:
+      - "127.0.0.1:3030:3030"   # local debugging only; agents go through the MCP server
+    restart: unless-stopped
+    mem_limit: 2g
+
+  # MCP server: GraphRAG tools over the graph. Stateless (scale with replicas). Publish it
+  # only if external agents need it; the web app reaches it on the internal network.
+  mcp:
+    build:
+      context: .
+      dockerfile: mcp/Dockerfile
+    image: rcnum-mcp:${MCP_VERSION:-dev}
+    environment:
+      RCNUM_SPARQL_ENDPOINT: http://kg:3030/rcnum/sparql
+      RCNUM_MCP_API_KEY: ${RCNUM_MCP_API_KEY:-}            # set it before exposing publicly
+      RCNUM_MCP_ALLOWED_HOSTS: ${RCNUM_MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*,mcp:*}
+      <<: *otel
+      OTEL_SERVICE_NAME: rcnum-mcp
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      kg:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 512m
+
+  # Agent API: Claude + the MCP tools, streamed to the browser. Holds the Anthropic key.
+  agent:
+    build:
+      context: .
+      dockerfile: agent/Dockerfile
+    image: rcnum-agent:${AGENT_VERSION:-dev}
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}                # in .env, never committed
+      RCNUM_MCP_URL: http://mcp:8000/mcp
+      RCNUM_MCP_API_KEY: ${RCNUM_MCP_API_KEY:-}
+      RCNUM_AGENT_MODEL: ${RCNUM_AGENT_MODEL:-claude-haiku-5-5}
+      RCNUM_AGENT_FALLBACKS: ${RCNUM_AGENT_FALLBACKS:-auto}   # on only for models that support it
+      RCNUM_AGENT_EFFORT: ${RCNUM_AGENT_EFFORT:-low}
+      RCNUM_AGENT_RATE_LIMIT: ${RCNUM_AGENT_RATE_LIMIT:-5}      # questions per minute per visitor
+      RCNUM_AGENT_DAILY_LIMIT: ${RCNUM_AGENT_DAILY_LIMIT:-2000}                  # questions per UTC day, everyone
+      RCNUM_AGENT_DAILY_VISITOR_LIMIT: ${RCNUM_AGENT_DAILY_VISITOR_LIMIT:-100}   # per visitor
+      RCNUM_AGENT_CONTEXT_BUDGET: ${RCNUM_AGENT_CONTEXT_BUDGET:-80000}           # tokens per model call
+      <<: *otel
+      OTEL_SERVICE_NAME: rcnum-agent
+    depends_on:
+      mcp:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 512m
+
+  # Public entry point: the web app, with /api proxied to the agent.
+  web:
+    build:
+      context: frontend
+    image: rcnum-web:${WEB_VERSION:-dev}
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    depends_on:
+      agent:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 128m
+
+  # --- observability (local only: every port is bound to 127.0.0.1 by default) ----------------
+  # MLflow: traces of every answer (OTLP ingestion at /v1/traces), evals and, later, ML models.
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.17.2
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db   # OTLP ingestion needs a SQL store
+      - --artifacts-destination=/mlflow/artifacts
+      - --serve-artifacts
+      - --allowed-hosts=mlflow:5000,localhost:*,127.0.0.1:*
+    volumes:
+      - mlflow-data:/mlflow
+    ports:
+      - "${MLFLOW_BIND:-127.0.0.1}:${MLFLOW_PORT:-5000}:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: 1g
+
+  # Prometheus: scrapes /metrics of the agent and the MCP server (observability/prometheus).
+  prometheus:
+    image: prom/prometheus:v3.15.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    mem_limit: 512m
+
+  # Grafana: the "RCnum agent" dashboard (observability/grafana), on the Prometheus data source.
+  grafana:
+    image: grafana/grafana:13.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: ${GRAFANA_ANONYMOUS:-true}        # read-only viewers without login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/rcnum-agent.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    restart: unless-stopped
+    mem_limit: 256m
+
+volumes:
+  mlflow-data:
+  prometheus-data:
+  grafana-data:

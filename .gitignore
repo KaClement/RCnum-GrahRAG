@@ -1,0 +1,15 @@
+# Legacy code, credentials (.env files) and the evaluation set (ground truth, expert alignment):
+# never published. The evaluation files must stay outside the repository (graphrag/README.md).
+[[]Code]/
+ground_truth*
+*.xlsx
+
+# Secrets, anywhere
+.env
+.env.*
+!.env.example
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,8 @@
+# Allow-list: images only get what they need.
+*
+!kg/fuseki/
+!build/releases/
+!pyproject.toml
+!README.md
+!src/
+**/__pycache__

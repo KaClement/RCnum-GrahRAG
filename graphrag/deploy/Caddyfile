@@ -1,0 +1,20 @@
+# Public entry point in production (docker-compose.prod.yml): HTTPS with automatic Let's Encrypt
+# certificates for RCNUM_DOMAIN, then everything to the web container (nginx), which serves the
+# app and proxies /api to the agent.
+{
+	email {$ACME_EMAIL}
+}
+
+{$RCNUM_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	reverse_proxy web:8080 {
+		# Answers stream as NDJSON: send every chunk as soon as it arrives.
+		flush_interval -1
+		# Behind Cloudflare (or another CDN), trust its addresses so the visitor IP survives:
+		# trusted_proxies 173.245.48.0/20 103.21.244.0/22 ... (https://www.cloudflare.com/ips/)
+	}
+}

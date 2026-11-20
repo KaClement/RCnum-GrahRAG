@@ -1,0 +1,780 @@
+.initialLayout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  width: 100%;
+  padding: 0 2rem;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.splitLayout {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+}
+
+/* Chat Layout */
+.chatColumn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  align-items: center;
+  position: relative;
+}
+
+/* Side Panel Layout */
+.panelColumn {
+  width: 500px;
+  /* Fixed width side panel */
+  min-width: 400px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: #f9fafb;
+  border-left: 1px solid #e5e7eb;
+  box-shadow: -2px 0 5px rgba(0, 0, 0, 0.02);
+}
+
+/* Panel Header and Toggle */
+.panelHeader {
+  padding: 1.5rem;
+  border-bottom: 1px solid #e5e7eb;
+  background-color: white;
+}
+
+.panelHeader h3 {
+  font-size: 1.25rem;
+  color: var(--primary);
+  font-family: averia;
+}
+
+.toggleContainer {
+  display: flex;
+  background-color: #f1f5f9;
+  border-radius: 2rem;
+  padding: 0.25rem;
+}
+
+.toggleBtn {
+  flex: 1;
+  padding: 0.5rem;
+  border: none !important;
+  background: transparent !important;
+  border-radius: 1.5rem;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 0.85rem;
+  transition: all 0.2s;
+}
+
+.toggleBtn.active {
+  background-color: white !important;
+  color: var(--primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+/* Panel Content */
+.panelContent {
+  flex: 1;
+  padding: 1.5rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.emptyTraces {
+  color: #9ca3af;
+  font-style: italic;
+  text-align: center;
+  margin-top: 2rem;
+}
+
+.traceCard {
+  background-color: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.agentName {
+  margin: 0 0 0.5rem 0;
+  font-size: 0.95rem;
+  color: var(--secondary);
+  font-weight: bold;
+}
+
+.historianText {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.specialistText {
+  margin: 0;
+  font-size: 0.85rem;
+  background-color: #1e293b;
+  color: #e2e8f0;
+  padding: 0.75rem;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: monospace;
+}
+
+/* Section label (replaces inline <strong> uppercase labels) */
+.sectionLabel {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #9ca3af;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* RAG source cards — light theme instead of dark */
+.ragCard {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.ragCardHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.ragCardLabel {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--secondary);
+}
+
+.simHigh {
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background-color: #dcfce7;
+  color: #15803d;
+  font-weight: 600;
+}
+
+.simLow {
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background-color: #fef9c3;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.ragCardContent {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #4b5563;
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow-y: auto;
+  line-height: 1.5;
+}
+
+/* SPARQL results — monospace but lighter */
+.sparqlResult {
+  margin: 0;
+  font-size: 0.8rem;
+  background-color: #f1f5f9;
+  color: #1e293b;
+  border: 1px solid #e2e8f0;
+  padding: 0.75rem;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: monospace;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.sparqlQuery {
+  margin: 0;
+  font-size: 0.85rem;
+  background-color: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid #0f172a;
+  border-bottom: none;
+  padding: 1rem;
+  border-radius: 6px 6px 0 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: 'Fira Code', 'Consolas', monospace;
+  box-shadow: inset 0 2px 4px 0 rgba(0, 0, 0, 0.05);
+}
+
+.sparqlResultCombined {
+  margin: 0;
+  font-size: 0.8rem;
+  background-color: #f1f5f9;
+  color: #1e293b;
+  border: 1px solid #e2e8f0;
+  padding: 0.75rem;
+  border-radius: 0 0 6px 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: monospace;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+/* Documentaliste — plain readable text */
+.docText {
+  margin: 0 0 6px 0;
+  font-size: 0.88rem;
+  color: #374151;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+/* Text agents (interprète / scribe / historien) — no dark background */
+.plainAgentText {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #374151;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+/* Expand/collapse button */
+.expandBtn {
+  background: none;
+  border: none;
+  color: var(--secondary);
+  font-size: 0.8rem;
+  cursor: pointer;
+  padding: 2px 0;
+  font-weight: 600;
+  text-decoration: underline;
+  font-family: inherit;
+}
+
+/* Centered initial state */
+.centeredContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 700px;
+}
+
+.title {
+  color: var(--primary);
+  font-size: 2.5rem;
+  margin-bottom: 0.5rem;
+  font-weight: bold;
+}
+
+.subtitle {
+  color: var(--muted);
+  font-size: 1.1rem;
+  margin-bottom: 2.5rem;
+  text-align: center;
+}
+
+/* Chat area components */
+.chatHeader {
+  position: absolute;
+  top: 1rem;
+  right: 1.5rem;
+  z-index: 10;
+}
+
+.togglePanelBtn {
+  background: transparent;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.togglePanelBtn:hover {
+  background-color: #f3f4f6;
+  color: var(--primary);
+}
+
+.activePanelBtn {
+  background-color: #f3f4f6;
+  color: var(--primary);
+  border-color: #d1d5db;
+}
+
+.panelIcon {
+  width: 22px;
+  height: 22px;
+}
+
+.closePanelBtn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: #9ca3af;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 50%;
+  transition: all 0.2s;
+}
+
+.closePanelBtn:hover {
+  background-color: #f3f4f6;
+  color: var(--primary);
+}
+
+.messageArea {
+  width: 100%;
+  max-width: 800px;
+  flex: 1;
+  padding: 1rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  scrollbar-width: thin;
+}
+
+.messageRow {
+  display: flex;
+  width: 100%;
+}
+
+.messageRowUser {
+  justify-content: flex-end;
+}
+
+.messageRowBot {
+  justify-content: flex-start;
+}
+
+.message {
+  max-width: 85%;
+  line-height: 1.6;
+  font-size: 1rem;
+}
+
+.messageUser {
+  padding: 0.75rem 1.25rem;
+  border-radius: 1.5rem;
+  background-color: #f3f4f6;
+  color: var(--muted);
+}
+
+.messageBot {
+  padding: 0.5rem 0;
+  color: var(--primary);
+  font-size: 1.05rem;
+}
+
+/* Inputs */
+.inputContainer {
+  width: 100%;
+  max-width: 800px;
+  padding: 1rem 1rem 1.5rem 1rem;
+  background: white;
+}
+
+.inputArea,
+.inputAreaLarge {
+  display: flex;
+  align-items: center;
+  background-color: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 2rem;
+  padding: 0.5rem 1rem;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  width: 100%;
+}
+
+.inputAreaLarge {
+  padding: 0.75rem 1.25rem;
+}
+
+.inputArea input,
+.inputAreaLarge input {
+  flex: 1;
+  background: transparent !important;
+  border: none !important;
+  padding: 0.5rem !important;
+  font-size: 1.05rem;
+  outline: none;
+  box-shadow: none !important;
+}
+
+.inputArea button,
+.inputAreaLarge button {
+  background-color: var(--primary) !important;
+  color: white;
+  border: none !important;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.2s;
+  padding: 0 !important;
+  flex-shrink: 0;
+}
+
+.inputAreaLarge button {
+  width: 40px;
+  height: 40px;
+}
+
+.inputArea button:hover,
+.inputAreaLarge button:hover {
+  opacity: 0.8;
+}
+
+.sendIcon {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+/* Trace UI */
+.messageActions {
+  margin-top: 0.75rem;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.viewTraceBtn {
+  background: transparent;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  padding: 0.25rem 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: inherit;
+}
+
+.viewTraceBtn:hover {
+  background-color: #f9fafb;
+  color: var(--primary);
+  border-color: #d1d5db;
+}
+
+.activeTraceBtn {
+  background-color: var(--primary-25);
+  color: var(--primary);
+  border-color: var(--primary-50);
+}
+
+.traceContextText {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* Version Selectors */
+.versionSelect,
+.versionSelectSmall {
+  background-color: transparent;
+  border: 1px solid #e5e7eb;
+  border-radius: 1rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  cursor: pointer;
+  outline: none;
+  margin-right: 0.5rem;
+  transition: all 0.2s;
+}
+
+.versionSelect:hover,
+.versionSelectSmall:hover {
+  border-color: #d1d5db;
+  color: var(--primary);
+}
+
+.versionSelect:focus,
+.versionSelectSmall:focus {
+  border-color: var(--primary);
+}
+
+/* SPARQL Table Styles */
+.tableContainer {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 0 0 6px 6px;
+  background: white;
+}
+
+.sparqlTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  text-align: left;
+}
+
+.sparqlTable th {
+  background-color: #f8fafc;
+  color: #475569;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  border-right: 1px solid #e2e8f0;
+}
+
+.sparqlTable th:last-child {
+  border-right: none;
+}
+
+.sparqlTable td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  border-right: 1px solid #e2e8f0;
+  color: #334155;
+  white-space: nowrap;
+  max-width: 250px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sparqlTable td:last-child {
+  border-right: none;
+}
+
+.sparqlTable tr:last-child td {
+  border-bottom: none;
+}
+
+.sparqlTable tr:nth-child(even) {
+  background-color: #f8fafc;
+}
+/* --- additions for the GraphRAG agent ------------------------------------- */
+.panelHeaderRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.panelHeaderRow h3 {
+  margin: 0 0 0.25rem 0;
+}
+
+/* in the flow (not absolute) so the buttons never cover the messages */
+.chatHeader {
+  position: static;
+  align-self: stretch;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 1.5rem 0;
+}
+
+.answerText {
+  white-space: pre-wrap;
+}
+
+.messageError {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.liveStatus {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--muted);
+  font-style: italic;
+  font-size: 0.95rem;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--secondary);
+  animation: pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+  from { opacity: 0.3; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1.1); }
+}
+
+.sources {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #e5e7eb;
+}
+
+.sources ul {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.sourceItem {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.sourceCite {
+  display: inline-block;
+  padding: 0.1em 0.6em;
+  border-radius: 1em;
+  background-color: var(--blue-25);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.sourceHeading {
+  font-style: italic;
+}
+
+.metaText {
+  font-size: 0.75rem;
+  color: #9ca3af;
+  margin-left: 0.75rem;
+  align-self: center;
+}
+
+.panelContent .metaText {
+  margin: 0.5rem 0 0 0;
+  text-align: center;
+}
+
+.messageActions {
+  align-items: center;
+}
+
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+
+.exampleChip {
+  background-color: var(--secondary-25);
+  border: 1px solid transparent;
+  border-radius: 1rem;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.85rem;
+  color: var(--primary);
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.2s;
+}
+
+.exampleChip:hover {
+  border-color: var(--secondary);
+}
+
+.disclaimer {
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  color: #9ca3af;
+  text-align: center;
+}
+
+.toolList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.toolCard {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.toolCard .sparqlQuery {
+  border-radius: 6px 6px 0 0;
+  margin-top: 0.4rem;
+  font-size: 0.78rem;
+}
+
+.toolArgs {
+  display: block;
+  font-size: 0.78rem;
+  color: #475569;
+  word-break: break-all;
+  margin: 0.3rem 0;
+}
+
+.pending {
+  font-size: 0.72rem;
+  color: #9ca3af;
+  font-style: italic;
+}
+
+.toolCard .sparqlResult {
+  margin-top: 0.4rem;
+}
+
+/* narrow screens: the analysis panel covers the chat instead of squeezing it */
+@media (max-width: 900px) {
+  .panelColumn {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    min-width: 0;
+    z-index: 1100;
+  }
+
+  .message {
+    max-width: 100%;
+  }
+
+  .initialLayout {
+    padding: 2rem 1rem;
+  }
+
+  .title {
+    font-size: 2rem;
+  }
+}
+
+.graphSection {
+  margin-top: 1rem;
+}
+
+/* the graph needs the full column width, not the 85% text measure */
+.messageBot:has(.graphSection) {
+  max-width: 100%;
+  width: 100%;
+}
+
+.ungrounded {
+  margin-top: 0.6rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-style: italic;
+}

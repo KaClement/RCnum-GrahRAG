@@ -1,0 +1,195 @@
+/* Neo4j Browser look: light canvas, grey relationships, pill legends, property inspector */
+.wrapper {
+  margin-top: 1rem;
+  border: 1px solid #dfe1e5;
+  border-radius: 8px;
+  background: #ffffff;
+  overflow: hidden;
+  color: #2a2c34;
+  font-family: "Open Sans", "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.expanded {
+  position: fixed;
+  inset: 1.5rem;
+  margin: 0;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25);
+}
+
+.expanded .canvas {
+  flex: 1;
+  min-height: 0;
+}
+
+.expanded .canvas svg {
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #eef0f2;
+  background: #f9fbfd;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.pill,
+.relPill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.15em 0.65em;
+  border-radius: 1em;
+  white-space: nowrap;
+}
+
+.relPill {
+  background: #a5abb6;
+  color: #ffffff;
+  border-radius: 3px;
+}
+
+.actions {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.actions button,
+.inspectorHeader button {
+  background: transparent;
+  border: 1px solid #dfe1e5;
+  border-radius: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: #6b6f7a;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.actions button:hover,
+.inspectorHeader button:hover {
+  color: var(--primary);
+  border-color: #c4c7cc;
+}
+
+.canvas {
+  position: relative;
+  background: #ffffff;
+}
+
+.canvas svg {
+  display: block;
+  cursor: grab;
+}
+
+.canvas svg:active {
+  cursor: grabbing;
+}
+
+.caption {
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
+
+.linkLabel {
+  font-size: 8px;
+  fill: #2a2c34;
+  stroke: #ffffff;
+  stroke-width: 3px;
+  paint-order: stroke;
+  pointer-events: none;
+  letter-spacing: 0.02em;
+}
+
+.link {
+  transition: opacity 0.15s;
+}
+
+.dim {
+  opacity: 0.15;
+}
+
+.halo {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 8px;
+}
+
+.node:hover .halo,
+.selected .halo {
+  stroke: rgba(106, 198, 255, 0.5);
+}
+
+.inspector {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  width: min(300px, calc(100% - 1rem));
+  max-height: calc(100% - 1rem);
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid #dfe1e5;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  font-size: 0.78rem;
+}
+
+.inspectorHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid #eef0f2;
+}
+
+.inspector table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.inspector th,
+.inspector td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid #f1f2f4;
+}
+
+.inspector th {
+  width: 30%;
+  font-weight: 600;
+  color: #6b6f7a;
+}
+
+.inspector ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.inspector li + li {
+  margin-top: 0.2rem;
+}
+
+.legend {
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.7rem;
+  color: #9ca3af;
+  border-top: 1px solid #eef0f2;
+}

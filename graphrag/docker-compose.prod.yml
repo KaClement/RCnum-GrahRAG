@@ -1,0 +1,66 @@
+# Production overlay: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# (make prod-up). Adds Caddy (HTTPS, the only public ports), keeps every other service off the
+# internet, turns question traces off by default and rotates container logs.
+#
+# Needs in .env: RCNUM_DOMAIN, ACME_EMAIL, GRAFANA_ADMIN_PASSWORD (plus the usual keys).
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }   # nginx/Caddy logs hold visitor IPs: keep them short
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    environment:
+      RCNUM_DOMAIN: ${RCNUM_DOMAIN:?set RCNUM_DOMAIN in .env (e.g. rcnum.example.org)}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env (Let's Encrypt expiry notices)}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data      # certificates: keep this volume
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+
+  web:
+    ports: !reset []        # reached by Caddy on the internal network only
+    logging: *logging
+
+  agent:
+    environment:
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}   # traces hold every question: opt in with --profile traces
+    logging: *logging
+
+  mcp:
+    environment:
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
+    logging: *logging
+
+  kg:
+    logging: *logging
+
+  # Question traces (full questions and answers): only with `--profile traces` and OTEL_SDK_DISABLED=false.
+  mlflow:
+    profiles: [traces]
+    logging: *logging
+
+  # Metrics (no personal data) and the dashboard + cost alerts: on, reachable through an SSH tunnel only.
+  prometheus:
+    logging: *logging
+
+  grafana:
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    logging: *logging
+
+volumes:
+  caddy-data:
+  caddy-config:

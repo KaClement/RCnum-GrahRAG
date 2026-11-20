@@ -1,0 +1,102 @@
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix rc:   <http://purl.org/rcnum/onto/rc#> .
+@prefix topo: <http://unige.ch/rcnum/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix sx:   <http://purl.org/rcnum/shapes#> .
+
+# =============================================================================
+# SHACL shapes for the RCnum knowledge graph.
+#   sh:Violation -> blocks the release
+#   sh:Warning   -> reported, does not block
+# Validated against the union of all instance + annotation graphs, after
+# normalisation (see src/rcnum_graphrag/kg/normalize.py).
+# =============================================================================
+
+# --- Register structure: Registre > Seance > Partie > Objet ------------------
+
+sx:RegistreShape a sh:NodeShape ;
+    sh:targetClass rc:Registre ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path rc:no_registre ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+    sh:property [ sh:path rc:séance ; sh:minCount 1 ; sh:class rc:Seance ] .
+
+sx:SeanceShape a sh:NodeShape ;
+    sh:targetClass rc:Seance ;
+    sh:property [
+        sh:path rc:date ; sh:maxCount 1 ; sh:datatype xsd:date ;
+        sh:message "A séance has at most one date, typed xsd:date" ] ;
+    sh:property [
+        sh:path rc:date ; sh:minCount 1 ; sh:severity sh:Warning ;
+        sh:message "Séance without a known date (preamble pages, or 'N/A' / '0-0-0' in the source)" ] ;
+    sh:property [
+        sh:path rc:date ; sh:severity sh:Warning ;
+        sh:minInclusive "1535-01-01"^^xsd:date ; sh:maxInclusive "1555-12-31"^^xsd:date ;
+        sh:message "Séance date outside the 1535-1555 range covered by the corpus" ] ;
+    sh:property [ sh:path rc:date_txt ; sh:node sx:VersionedTextShape ] ;
+    sh:property [
+        sh:path rc:date_txt ; sh:minCount 1 ; sh:severity sh:Warning ;
+        sh:message "Séance without a written date (preamble pages)" ] ;
+    sh:property [ sh:path rc:seqno ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+    sh:property [ sh:path rc:partie ; sh:minCount 1 ; sh:class rc:Partie ] ;
+    sh:property [ sh:path rc:objet ; sh:class rc:Objet ] ;
+    sh:property [ sh:path rc:folio_debut ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path rc:folio_debut ; sh:maxCount 1 ; sh:severity sh:Warning ;
+        sh:message "Transcription versions disagree on the starting folio; both values kept, fix upstream" ] .
+
+sx:PartieShape a sh:NodeShape ;
+    sh:targetClass rc:Partie ;
+    sh:property [ sh:path rc:titre ; sh:node sx:VersionedTextShape ] ;
+    sh:property [ sh:path rc:objet ; sh:class rc:Objet ] ;
+    sh:property [ sh:path rc:seqno ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+    sh:property [ sh:path rc:folio_debut ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path rc:folio_debut ; sh:maxCount 1 ; sh:severity sh:Warning ;
+        sh:message "Transcription versions disagree on the starting folio; both values kept, fix upstream" ] ;
+    sh:property [ sh:path rc:ln_participant ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path rc:nom_participant ; sh:node sx:VersionedTextShape ] ;
+    sh:property [ sh:path rc:position_participant ; sh:node sx:PositionShape ] .
+
+sx:ObjetShape a sh:NodeShape ;
+    sh:targetClass rc:Objet ;
+    sh:property [ sh:path rc:seqno ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+    sh:property [
+        sh:path rc:texte ; sh:minCount 1 ; sh:node sx:VersionedTextShape ;
+        sh:message "An objet needs at least one text" ] ;
+    sh:property [ sh:path rc:lemme ; sh:node sx:VersionedTextShape ] ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:severity sh:Warning ] ;
+    sh:property [ sh:path rc:folio_debut ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path rc:folio_debut ; sh:maxCount 1 ; sh:severity sh:Warning ;
+        sh:message "Transcription versions disagree on the starting folio; both values kept, fix upstream" ] .
+
+# A versioned text node: exactly one content, language and version. Targeting
+# every subject of rc:version (not only nodes reached from a known owner)
+# guarantees that no two texts are ever fused into one node, wherever they hang.
+sx:VersionedTextShape a sh:NodeShape ;
+    sh:targetSubjectsOf rc:version ;
+    sh:property [
+        sh:path rc:contenu ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 ;
+        sh:message "Conflicting or missing text for this version (expected exactly one rc:contenu)" ] ;
+    sh:property [ sh:path rc:langue ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [
+        sh:path rc:version ; sh:minCount 1 ; sh:maxCount 1 ;
+        sh:in ( "1" "3b" "4" "unspecified" ) ] .
+
+sx:PositionShape a sh:NodeShape ;
+    sh:property [ sh:path rc:colonne ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+    sh:property [ sh:path rc:ligne ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+    sh:property [ sh:path rc:nom_participant ; sh:minCount 1 ; sh:node sx:VersionedTextShape ] .
+
+# --- Authority files ---------------------------------------------------------
+
+sx:PersonneShape a sh:NodeShape ;
+    sh:targetClass rc:Personne ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:datatype xsd:string ] .
+
+sx:PatronymeShape a sh:NodeShape ;
+    sh:targetClass rc:Patronyme ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:datatype xsd:string ] .
+
+sx:LieuShape a sh:NodeShape ;
+    sh:targetClass topo:Entite_Geographique ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path topo:pays ; sh:maxCount 1 ; sh:severity sh:Warning ] .

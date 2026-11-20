@@ -1,0 +1,117 @@
+// Client for the agent API: POST /api/ask streams NDJSON events (see src/rcnum_graphrag/agent/loop.py).
+
+export interface Source {
+  objet: string;
+  date: string | null;
+  folio: string | null;
+  cite_as: string | null;
+  heading: string | null;
+  cited: boolean;
+}
+
+export interface Usage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  kind: "person" | "surname" | "group" | "objet";
+  centre: boolean;
+  properties: Record<string, string | string[] | null>;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  type: string;
+  ambiguous: boolean;
+  confidence?: number;
+}
+
+export interface PersonGraph {
+  persons: string[];
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export type AgentEvent =
+  | { type: "start"; model: string }
+  | { type: "thinking"; step: number; text: string }
+  | { type: "text"; step: number; text: string }
+  | { type: "step_reset"; step: number }
+  | { type: "tool_call"; step: number; id: string; name: string; input: Record<string, unknown> }
+  | {
+      type: "tool_result";
+      step: number;
+      id: string;
+      name: string;
+      ok: boolean;
+      ms: number;
+      queries?: number | null; // SPARQL queries this call sent to the knowledge graph
+      data?: unknown;
+      text?: string;
+    }
+  | {
+      type: "final";
+      answer: string;
+      sources: Source[];
+      steps: number;
+      stop_reason: string | null;
+      grounded: boolean; // false when no data was read from the graph for this answer
+      usage: Usage;
+      elapsed_ms: number;
+      sparql_queries?: number; // all SPARQL queries for this answer, person graph included
+    }
+  | ({ type: "graph" } & PersonGraph)
+  | { type: "error"; message: string };
+
+export interface HistoryTurn {
+  role: "user" | "assistant";
+  content: string;
+  // sources of an earlier answer, so the model knows it was researched
+  sources?: { objet: string; cite_as: string | null; date: string | null }[];
+}
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+
+export async function askAgent(
+  question: string,
+  history: HistoryTurn[],
+  onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, history }),
+    signal,
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || `Erreur ${response.status}`);
+  }
+  if (!response.body) throw new Error("Le flux n'est pas pris en charge par ce navigateur.");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = done ? "" : (lines.pop() ?? "");
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        onEvent(JSON.parse(line) as AgentEvent);
+      } catch {
+        console.error("Ligne illisible dans le flux de l'agent :", line);
+      }
+    }
+    if (done) break;
+  }
+}

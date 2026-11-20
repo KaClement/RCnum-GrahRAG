@@ -1,0 +1,20 @@
+# Prometheus: scrapes the agent and the MCP server on the compose network (their /metrics is not
+# published outside it: nginx proxies only /api/, and the MCP port is bound to 127.0.0.1).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: agent
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["agent:8080"]
+
+  - job_name: mcp
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["mcp:8000"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

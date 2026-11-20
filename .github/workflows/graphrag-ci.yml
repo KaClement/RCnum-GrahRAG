@@ -1,0 +1,45 @@
+name: graphrag CI
+
+on:
+  push:
+    paths: ["graphrag/**", ".github/workflows/graphrag-ci.yml"]
+  pull_request:
+    paths: ["graphrag/**", ".github/workflows/graphrag-ci.yml"]
+
+defaults:
+  run:
+    working-directory: graphrag
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.12 && uv pip install -e ".[dev]"
+      - name: Lint
+        run: .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+      - name: Tests (normalisation units + end-to-end pipeline on fixtures)
+        run: .venv/bin/pytest -q
+      - name: Manifest and SHACL shapes parse
+        run: |
+          .venv/bin/python -c "from rcnum_graphrag.kg.manifest import Manifest; m = Manifest.load('data/manifest.yaml'); print(len(m.sources), 'sources')"
+          .venv/bin/python -c "from rdflib import Graph; print(len(Graph().parse('kg/shapes/rcnum.shacl.ttl')), 'shape triples')"
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: graphrag/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: graphrag/frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Lint
+        run: npm run lint
+      - name: Type-check and build
+        run: npm run build
