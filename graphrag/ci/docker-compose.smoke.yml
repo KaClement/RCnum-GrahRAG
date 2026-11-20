@@ -1,0 +1,22 @@
+# Smoke test overlay (CI, or locally next to a running stack):
+#   ci/smoke-release.sh && docker build -f kg/fuseki/Dockerfile --build-arg RELEASE=smoke -t rcnum-kg:smoke .
+#   KG_RELEASE=smoke docker compose -p rcnum-smoke -f docker-compose.yml -f ci/docker-compose.smoke.yml \
+#     up -d --build --wait kg mcp agent web
+#   deploy/smoke.sh http://127.0.0.1:18080
+# A fake Anthropic key: the agent must answer with the in-band "clé API" error, which proves the
+# path browser -> nginx -> agent -> MCP -> streaming works without spending anything.
+services:
+  kg:
+    ports: !reset []
+  mcp:
+    ports: !reset []
+    environment:
+      RCNUM_MCP_API_KEY: smoke-test-token
+      OTEL_SDK_DISABLED: "true"
+  agent:
+    environment:
+      ANTHROPIC_API_KEY: sk-ant-smoke-test-not-a-key
+      RCNUM_MCP_API_KEY: smoke-test-token
+      OTEL_SDK_DISABLED: "true"
+  web:
+    ports: !override ["127.0.0.1:18080:8080"]

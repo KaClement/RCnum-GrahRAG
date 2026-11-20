@@ -234,7 +234,11 @@ src/rcnum_graphrag/
   kg/                  ingestion pipeline (CLI: rcnum-kg)
   mcp_server/          MCP server (CLI: rcnum-mcp)
   agent/               Claude agent + HTTP API (CLI: rcnum-agent)
+src/rcnum_graphrag/evals/  dev set generated from the graph, retrieval + answer evaluations
+evals/thresholds.json  minimum metrics checked in CI
+ci/, deploy/           smoke-test overlay and synthetic graph; Caddyfile, deploy and smoke scripts
 tests/                 unit tests, pipeline tests on fixtures, agent tests (scripted model),
+                       snapshot of everything the model reads (tests/snapshots/),
                        MCP and agent integration tests
                        (`-m integration`, skipped when no endpoint is reachable)
 build/releases/<id>/   kg.nq.gz, release.json, report.md, report.json (generated)

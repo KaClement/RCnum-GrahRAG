@@ -1,0 +1,85 @@
+# Deployment on a version tag (git tag v1.2.0 && git push --tags), or by hand for an existing tag.
+#   images  build the MCP, agent and web images once and push them to GHCR, tagged with the version:
+#           the server runs exactly what was built and scanned here
+#   deploy  over SSH: deploy/deploy.sh <tag> on the server (pull, restart, wait healthy), then a real
+#           question through the public URL; if anything fails, the previous tag is redeployed
+#
+# Setup (once, see docs/MAINTAINER.md): environment "production" (optionally with a required
+# reviewer) holding the secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS and the
+# variables DEPLOY_PATH (graphrag/ directory on the server) and PUBLIC_URL (https://your-domain).
+name: graphrag deploy
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to deploy (e.g. v1.2.0)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false   # never interrupt a deployment halfway
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Build, scan and push the images
+        working-directory: graphrag
+        run: |
+          registry="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY_OWNER")/"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          export IMAGE_REGISTRY="$registry" MCP_VERSION="$TAG" AGENT_VERSION="$TAG" WEB_VERSION="$TAG" KG_RELEASE=unused
+          docker compose build --pull mcp agent web
+          for svc in mcp agent web; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.65.0 image --quiet \
+              --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln --exit-code 1 "${registry}rcnum-$svc:$TAG"
+          done
+          docker compose push mcp agent web
+
+  deploy:
+    needs: images
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: SSH setup
+        run: |
+          install -d -m 700 ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/id_deploy\n' \
+            "${{ secrets.DEPLOY_HOST }}" "${{ secrets.DEPLOY_USER }}" > ~/.ssh/config
+      - name: Deploy
+        id: deploy
+        run: |
+          # shellcheck disable=SC2029  # TAG is expanded here on purpose
+          ssh prod "cd '${{ vars.DEPLOY_PATH }}' && git fetch --tags --quiet && git checkout --quiet '$TAG' && deploy/deploy.sh '$TAG'"
+      - name: Smoke test with a real question
+        id: smoke
+        run: graphrag/deploy/smoke.sh "${{ vars.PUBLIC_URL }}" --real
+      - name: Roll back
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        run: |
+          # failed halfway: restart the version that was running; deployed but broken: the previous one
+          mode=${{ steps.deploy.outcome == 'failure' && '--current' || '--rollback' }}
+          # shellcheck disable=SC2029  # mode is expanded here on purpose
+          ssh prod "cd '${{ vars.DEPLOY_PATH }}' && deploy/deploy.sh $mode"
+          graphrag/deploy/smoke.sh "${{ vars.PUBLIC_URL }}" --real
+          echo "::error::$TAG failed its smoke test and was rolled back."

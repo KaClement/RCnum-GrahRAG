@@ -1,0 +1,15 @@
+{
+  "_comment": "Minimums (or maximums for max_ keys) checked by python -m rcnum_graphrag.evals. Baseline 2026-11-20, release 7d1bc7f1fe12, claude-haiku-5-5 effort low: retrieval recall@10 = 1.0 everywhere; answers found 1.0, cited 1.0, faithful 0.75, count 1.0, declined 1.0, $0.0012/question, p95 3.8 s. Small samples (8 objet questions): one miss = 12.5 points, hence the margins.",
+  "retrieval": {
+    "surname_variant": {"recall@10": 0.9, "mrr": 0.8, "max_errors": 0},
+    "place_variant": {"recall@10": 0.9, "mrr": 0.8, "max_errors": 0},
+    "person_name": {"recall@10": 0.9, "mrr": 0.75, "max_errors": 0},
+    "keywords": {"recall@10": 0.9, "mrr": 0.7, "max_errors": 0}
+  },
+  "answers": {
+    "objet": {"found": 0.75, "cited": 0.75, "faithful": 0.6},
+    "count": {"correct": 0.66},
+    "out_of_scope": {"declined": 1.0},
+    "all": {"answered": 0.9, "style": 0.85, "max_cost_per_question": 0.005, "max_p95_seconds": 60, "max_steps": 6}
+  }
+}

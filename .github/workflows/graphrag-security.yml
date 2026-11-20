@@ -1,0 +1,56 @@
+# Known vulnerabilities and leaked secrets. On every push and pull request, and weekly: new
+# vulnerabilities are published even when the code does not change.
+name: graphrag security
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # scan the whole history, not only the last commit
+      - name: Gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 git /repo --no-banner --redact --exit-code 1
+
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: graphrag
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: pip-audit on the locked dependencies (every extra)
+        run: |
+          uv export --all-extras --no-hashes --no-emit-project --format requirements-txt -q > requirements-audit.txt
+          uvx pip-audit -r requirements-audit.txt --progress-spinner off
+
+  npm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: graphrag/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit (runtime dependencies, high and critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  workflows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint (workflow syntax, expressions, embedded shell)
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color

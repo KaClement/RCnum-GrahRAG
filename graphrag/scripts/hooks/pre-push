@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Git pre-push hook (install once: make hooks). When something the model reads changed, run the
+# evaluation-set leak audit before the push leaves the machine: CI cannot, the evaluation set
+# never leaves this computer. Set RCNUM_GROUND_TRUTH to the evaluation files (outside the repo),
+# e.g. in ~/.bashrc:  export RCNUM_GROUND_TRUTH="$HOME/…/ground_truth.txt"
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || echo "")
+range=${upstream:+$upstream...HEAD}
+changed=$(git diff --name-only ${range:-HEAD~1} 2>/dev/null || git ls-files)
+pattern='agent/prompts\.py|mcp_server/(server|schema)\.py|tests/snapshots/|frontend/src/pages/Chat\.tsx|evals/devset\.py'
+grep -qE "$pattern" <<<"$changed" || exit 0
+if [ -z "${RCNUM_GROUND_TRUTH:-}" ]; then
+  echo "pre-push: model-visible files changed, but RCNUM_GROUND_TRUTH is not set: run 'make audit-gt' yourself." >&2
+  exit 0
+fi
+echo "pre-push: model-visible files changed, running the evaluation-set audit…"
+cd "$root/graphrag"
+make --no-print-directory audit-gt GT="${RCNUM_GROUND_TRUTH//:/ }" || {
+  echo "pre-push: audit failed, push aborted (see above)." >&2
+  exit 1
+}

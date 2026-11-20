@@ -1,0 +1,120 @@
+# Quality of the RAG system on the real knowledge graph (private image on GHCR).
+#   retrieval  integration tests (tools + few-shot facts) and the retrieval evaluation: free, no LLM.
+#              Runs when the tools, the data or the evaluations change, weekly, and on demand.
+#   answers    the real agent on the generated dev set (~$0.05 with Haiku). Runs when what the model
+#              sees changes (prompt, loop, tool descriptions, model settings), weekly, and on demand.
+#
+# Setup (once, see docs/MAINTAINER.md): push the kg image (make kg-push), give this repository read
+# access to the package, set the repository variable KG_RELEASE and the secret ANTHROPIC_API_KEY_CI
+# (a key with a low spend limit). Without them the jobs are skipped with a notice.
+# The development set is generated from the graph (src/rcnum_graphrag/evals/devset.py); only metrics
+# reach the logs and the job summary, never corpus text, never the evaluation set.
+name: graphrag eval
+
+on:
+  pull_request:
+    paths:
+      - "graphrag/src/**"
+      - "graphrag/evals/**"
+      - "graphrag/tests/snapshots/**"
+      - "graphrag/data/manifest.yaml"
+      - ".github/workflows/graphrag-eval.yml"
+  schedule:
+    - cron: "41 4 * * 1"   # Mondays 04:41 UTC
+  workflow_dispatch:
+    inputs:
+      answers:
+        description: "Also run the answer evaluation (real model, ~$0.05)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: graphrag
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      retrieval: ${{ steps.diff.outputs.retrieval }}
+      answers: ${{ steps.diff.outputs.answers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        working-directory: .
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "retrieval=true" >> "$GITHUB_OUTPUT"
+            echo "answers=${{ github.event_name == 'schedule' || inputs.answers }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          grep -qE 'mcp_server/|kg/|evals/|data/manifest|graphrag-eval' <<<"$changed" \
+            && echo "retrieval=true" >> "$GITHUB_OUTPUT" || echo "retrieval=false" >> "$GITHUB_OUTPUT"
+          grep -qE 'agent/(prompts|loop|config|tools)\.py|mcp_server/(server|schema)\.py|tests/snapshots/|evals/|graphrag-eval' <<<"$changed" \
+            && echo "answers=true" >> "$GITHUB_OUTPUT" || echo "answers=false" >> "$GITHUB_OUTPUT"
+
+  retrieval:
+    needs: changes
+    if: needs.changes.outputs.retrieval == 'true' || needs.changes.outputs.answers == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: kg
+        name: Start the knowledge graph
+        env:
+          KG_RELEASE: ${{ vars.KG_RELEASE }}
+        run: ../.github/scripts/start-kg.sh "${{ github.actor }}" "${{ secrets.GITHUB_TOKEN }}"
+      - uses: astral-sh/setup-uv@v5
+        if: steps.kg.outputs.ready == 'true'
+      - if: steps.kg.outputs.ready == 'true'
+        run: uv venv --python 3.12 && uv pip install -e ".[dev]"
+      - name: Integration tests (MCP tools, few-shot facts still true in this release)
+        if: steps.kg.outputs.ready == 'true'
+        run: .venv/bin/pytest -q -m integration
+      - name: Retrieval evaluation
+        if: steps.kg.outputs.ready == 'true' && needs.changes.outputs.retrieval == 'true'
+        run: .venv/bin/python -m rcnum_graphrag.evals retrieval
+
+  answers:
+    needs: changes
+    if: needs.changes.outputs.answers == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        name: API key available?
+        env:
+          KEY: ${{ secrets.ANTHROPIC_API_KEY_CI }}
+        run: |
+          if [ -n "$KEY" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else
+            echo "::notice::ANTHROPIC_API_KEY_CI is not set (or this is a fork): answer evaluation skipped."
+            echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+      - id: kg
+        if: steps.key.outputs.ok == 'true'
+        name: Start the knowledge graph
+        env:
+          KG_RELEASE: ${{ vars.KG_RELEASE }}
+        run: ../.github/scripts/start-kg.sh "${{ github.actor }}" "${{ secrets.GITHUB_TOKEN }}"
+      - uses: astral-sh/setup-uv@v5
+        if: steps.kg.outputs.ready == 'true'
+      - if: steps.kg.outputs.ready == 'true'
+        run: uv venv --python 3.12 && uv pip install -e ".[dev]"
+      - name: Answer evaluation (real model)
+        if: steps.kg.outputs.ready == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_CI }}
+          RCNUM_AGENT_MODEL: ${{ vars.RCNUM_AGENT_MODEL || 'claude-haiku-5-5' }}
+          RCNUM_AGENT_EFFORT: ${{ vars.RCNUM_AGENT_EFFORT || 'low' }}
+          OTEL_SDK_DISABLED: "true"
+        run: .venv/bin/python -m rcnum_graphrag.evals answers

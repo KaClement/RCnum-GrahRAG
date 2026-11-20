@@ -10,6 +10,8 @@ COPY src ./src
 RUN uv venv /opt/venv && VIRTUAL_ENV=/opt/venv uv pip install --no-cache ".[agent,observability]"
 
 FROM python:3.12-slim
+# Security fixes released since the base image was built (scanned by Trivy in CI).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 LABEL org.opencontainers.image.title="rcnum-agent" \
       org.opencontainers.image.description="GraphRAG agent (Claude + RCnum MCP tools) behind an HTTP API"
 RUN useradd --system --uid 10002 --no-create-home agent

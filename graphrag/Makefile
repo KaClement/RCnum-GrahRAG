@@ -1,10 +1,12 @@
 PY      := .venv/bin
 RELEASE  = $(shell cat build/releases/LATEST 2>/dev/null)
 ENDPOINT ?= http://localhost:3030/rcnum/sparql
+IMAGE_REGISTRY ?= $(shell sed -n 's/^IMAGE_REGISTRY=//p' .env 2>/dev/null)
 
 .PHONY: help install test lint kg-lock kg-check kg-build kg-image kg-up kg-verify kg kg-down \
         mcp-image up mcp-test down audit-gt agent-dev web-install web-dev web-build images \
-        prod-up prod-down prod-logs prod-config
+        prod-up prod-down prod-logs prod-config \
+        snapshot eval-retrieval eval-answers smoke security hooks kg-push
 
 help:  ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-11s %s\n", $$1, $$2}'
@@ -72,6 +74,42 @@ up:  ## Start everything: kg, mcp, agent, web on :8080 (waits until healthy)
 
 mcp-test:  ## Integration tests through the running MCP container
 	RCNUM_MCP_URL=http://localhost:8000/mcp $(PY)/pytest -q -m integration
+
+snapshot:  ## Accept a change to what the model reads (prompt, tool descriptions): review the diff after
+	UPDATE_SNAPSHOTS=1 $(PY)/pytest -q tests/test_model_visible.py
+
+eval-retrieval:  ## Retrieval evaluation on the generated dev set (needs the kg container, no API cost)
+	$(PY)/python -m rcnum_graphrag.evals retrieval
+
+eval-answers:  ## Answer evaluation with the real model (needs kg + ANTHROPIC_API_KEY, about $0.05)
+	@set -a; [ -f .env ] && . ./.env; set +a; $(PY)/python -m rcnum_graphrag.evals answers
+
+SMOKE = docker compose -p rcnum-smoke -f docker-compose.yml -f ci/docker-compose.smoke.yml
+
+smoke:  ## Build and smoke-test the stack on a synthetic graph (port 18080, next to a running stack)
+	ci/smoke-release.sh
+	docker build -q -f kg/fuseki/Dockerfile --build-arg RELEASE=smoke -t rcnum-kg:smoke .
+	KG_RELEASE=smoke $(SMOKE) up -d --build --wait kg mcp agent web
+	deploy/smoke.sh http://127.0.0.1:18080 || (KG_RELEASE=smoke $(SMOKE) logs --tail=50; KG_RELEASE=smoke $(SMOKE) down -v; exit 1)
+	KG_RELEASE=smoke $(SMOKE) down -v
+
+security:  ## Dependency audits (Python, npm), secret scan and image scan, as in CI
+	mkdir -p build && uv export --all-extras --no-hashes --no-emit-project --format requirements-txt -q > build/requirements-audit.txt
+	uvx pip-audit -r build/requirements-audit.txt --progress-spinner off
+	cd frontend && npm audit --omit=dev --audit-level=high
+	docker run --rm -v "$$(git rev-parse --show-toplevel):/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 git /repo --no-banner --redact
+	for img in rcnum-mcp:dev rcnum-agent:dev rcnum-web:dev; do \
+	  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.65.0 image --quiet \
+	    --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln --exit-code 1 $$img || exit 1; done
+
+hooks:  ## Install the git pre-push hook (evaluation-set audit when model-visible files change)
+	git config core.hooksPath graphrag/scripts/hooks
+	@echo "pre-push hook installed; set RCNUM_GROUND_TRUTH to your evaluation files (outside the repo)"
+
+kg-push:  ## Push the current kg image to the registry (IMAGE_REGISTRY=ghcr.io/<owner>/ in .env), for CI and servers
+	@test -n "$(IMAGE_REGISTRY)" || (echo "Set IMAGE_REGISTRY=ghcr.io/<owner>/ in .env" && exit 1)
+	docker tag rcnum-kg:$(RELEASE) $(IMAGE_REGISTRY)rcnum-kg:$(RELEASE)
+	docker push $(IMAGE_REGISTRY)rcnum-kg:$(RELEASE)
 
 PROD = docker compose -f docker-compose.yml -f docker-compose.prod.yml
 

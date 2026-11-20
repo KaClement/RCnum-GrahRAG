@@ -16,6 +16,8 @@ front end, docs, config):
                   more than BOILERPLATE_MAX corpus statements ("et, sur ce, il a été ordonné que")
   FAIL  answers   with --endpoint: the objet IRIs, folios and citations ("RC 40, f. 95") of the
                   register entries that hold the reference answers
+  FAIL  devset    with --endpoint: the development set generated from the graph for CI
+                  (rcnum_graphrag/evals/devset.py) touches an answer entry or shares question text
   WARN  names     proper names from the evaluation set in what the model reads (system prompt,
                   tool descriptions, schema guide); common first names are listed in ALLOWED_NAMES
 
@@ -138,6 +140,30 @@ def answer_markers(items: list[dict], endpoint: str) -> dict[str, int]:
     return markers
 
 
+def audit_devset(endpoint: str, markers: dict[str, int], q_sh: dict, r_sh: dict) -> int:
+    """The CI development set is generated from the graph (rcnum_graphrag/evals/devset.py): it must not
+    touch an entry holding a reference answer, nor share text with the evaluation questions."""
+    from rcnum_graphrag.evals.devset import DEVSET_SEED, generate
+
+    failures = 0
+    for item in generate(endpoint):
+        for value in filter(None, (item.objet, item.expected)):
+            if value in markers:
+                failures += 1
+                print(f"FAIL devset   {item.id}: '{value}' holds the answer to item {markers[value]}")
+        text = " ".join(filter(None, [item.question, *map(str, item.arguments.values())]))
+        for kind, table in (("question", q_sh), ("reference answer", r_sh)):
+            hit = sorted({table[s] for s in shingles(words(text)) & table.keys()})
+            if hit:
+                failures += 1
+                print(f"FAIL devset   {item.id}: shares 6-word sequences with {kind}(s) {hit}")
+    if failures:
+        print(f"  -> change DEVSET_SEED (now {DEVSET_SEED}) in src/rcnum_graphrag/evals/devset.py and re-run")
+    else:
+        print("devset: generated development set is disjoint from the evaluation set")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="+", type=Path, help="evaluation files (.jsonl, .json, or '# question' .txt)")
@@ -191,6 +217,8 @@ def main() -> int:
             if found:
                 warnings += 1
                 print(f"WARN names    {rel}: evaluation names in model-visible text: {found}")
+    if args.endpoint:
+        failures += audit_devset(args.endpoint, markers, q_sh, r_sh)
     print(f"{failures} failure(s), {warnings} warning(s)")
     return 1 if failures else 0
 

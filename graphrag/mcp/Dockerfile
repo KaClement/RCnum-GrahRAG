@@ -10,6 +10,8 @@ COPY src ./src
 RUN uv venv /opt/venv && VIRTUAL_ENV=/opt/venv uv pip install --no-cache ".[mcp,observability]"
 
 FROM python:3.12-slim
+# Security fixes released since the base image was built (scanned by Trivy in CI).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 LABEL org.opencontainers.image.title="rcnum-mcp" \
       org.opencontainers.image.description="MCP server exposing the RCnum knowledge graph to agents"
 RUN useradd --system --uid 10001 --no-create-home mcp

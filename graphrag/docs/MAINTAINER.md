@@ -112,14 +112,18 @@ Compose plugin, a domain name.
    GRAFANA_ADMIN_PASSWORD=...       # openssl rand -base64 24
    ```
    `chmod 600 .env`.
-5. **The knowledge graph image.** Either build it on the server (copy `data/landing/`, then
-   `make install kg-build kg-image`), or ship the image you already built and verified:
+5. **Images.** With the deploy workflow (recommended), the server pulls every image from GHCR:
+   set `IMAGE_REGISTRY=ghcr.io/<your-github-user>/` in its `.env` and log in once with a token
+   that can read packages (`docker login ghcr.io -u <user>`, a fine-grained or classic PAT with
+   `read:packages`). Push the knowledge-graph image from your machine: `make kg-push`.
+   Without a registry, build the graph on the server (copy `data/landing/`, then
+   `make install kg-build kg-image`) or ship it:
    ```bash
-   # on your machine
    docker save rcnum-kg:$KG_RELEASE | gzip | ssh rcnum@server 'gunzip | docker load'
    ```
 6. **Start.** `make prod-config` (check the merged file: only `caddy` publishes ports), then
-   `make prod-up`. Caddy gets the certificate within a minute.
+   push a tag to run the deploy workflow (section 11), or `make prod-up` to build on the server.
+   Caddy gets the certificate within a minute.
 7. **Check.**
    ```bash
    curl -sI https://rcnum.example.org | head -1          # HTTP/2 200
@@ -210,14 +214,19 @@ it stores the **full text of every question and answer**. So:
 ```bash
 # on your machine
 git switch -c fix/something          # never work on main directly
-make test lint web-build             # what CI runs
-git push -u origin fix/something     # open a PR, wait for CI to pass, merge
-# on the server
-git pull && make prod-up             # rebuilds only what changed, waits until healthy
+make test lint web-build             # the fast part of CI; `make smoke` for the containers
+git push -u origin fix/something     # open a PR: CI, security and (if relevant) eval workflows run
+# after merging to main
+git switch main && git pull
+git tag v1.3.0 && git push --tags    # the deploy workflow builds, pushes, deploys, smoke-tests
 ```
 
-**Rollback**: `git checkout <previous tag or commit> && make prod-up`. Tag what you deploy
-(`git tag deploy-2026-11-20 && git push --tags`) so there is always something to roll back to.
+The deploy workflow (section 11) does the rest: images built and scanned once in CI, pulled by the
+server, a real question asked through the public URL, automatic rollback if it fails.
+
+**By hand** (no workflow, or to redeploy): on the server, `deploy/deploy.sh v1.3.0`;
+**rollback**: `deploy/deploy.sh --rollback` (previous tag, recorded in `.deploy-state`).
+Without a registry at all, `git pull && make prod-up` still builds on the server.
 
 ### Data (a new knowledge-graph release)
 
@@ -225,10 +234,12 @@ git pull && make prod-up             # rebuilds only what changed, waits until h
 # on your machine: drop/replace files in data/landing/, declare them in data/manifest.yaml
 make kg-lock kg                      # lock checksums, build, validate, image, verify
 make test                            # integration tests check the few-shot facts still hold
-make audit-gt GT="<path outside the repo>/ground_truth.txt"
-docker save rcnum-kg:<new id> | gzip | ssh rcnum@server 'gunzip | docker load'
+make eval-retrieval                  # retrieval quality on the new release (free)
+make audit-gt GT="<path outside the repo>/ground_truth.txt"   # also re-checks the generated dev set
+make kg-push                         # to GHCR, for CI and the server
+# GitHub: set the repository variable KG_RELEASE=<new id>, run the eval workflow by hand
 # on the server: set KG_RELEASE=<new id> in .env, then
-make prod-up
+deploy/deploy.sh --current           # or make prod-up
 ```
 
 **Data rollback**: set `KG_RELEASE` back to the previous id and `make prod-up`. Images are
@@ -248,10 +259,17 @@ uv lock --upgrade && make install test lint                    # Python
 cd frontend && npm update && npm audit --omit=dev && npm run lint && npm run build
 ```
 
-Base images are pinned (`python:3.12-slim`, `node:22-alpine`, `nginx-unprivileged:1.27-alpine`,
+Base images are pinned (`python:3.12-slim`, `node:22-alpine`, `nginx-unprivileged:1.29-alpine`,
 `caddy:2.10-alpine`, Grafana/Prometheus/MLflow versions in the compose file): bump the tags
-deliberately, then `make prod-up` rebuilds with security fixes. Rebuild even without changes from
-time to time to pick up patched base layers: `docker compose -f docker-compose.yml -f docker-compose.prod.yml build --pull`.
+deliberately. The Dockerfiles also apply the OS security updates at build time (`apt-get upgrade`,
+`apk upgrade`), so every release tag rebuilds with current fixes; the weekly security workflow and
+the Trivy scans in CI tell you when a rebuild is due (`make security` locally).
+
+**Known debt: the knowledge-graph image** is built on `stain/jena-fuseki:5.1.0` (July 2024,
+Alpine 3.20, out of support): Trivy reports OS and Fuseki-jar vulnerabilities that a rebuild cannot
+fix. The service is internal and read-only, so CI reports them without failing. The fix is to
+rebase `kg/fuseki/Dockerfile` on a maintained JRE image (e.g. `eclipse-temurin:21-jre-alpine`) with
+the current Apache Jena Fuseki distribution, then rebuild and verify the release (`make kg kg-verify`).
 
 ---
 
@@ -331,10 +349,10 @@ bill. The daily quota is the first line, the Console limit the last.
 
 | I want to change… | Where | Check with |
 |---|---|---|
-| how the agent writes, its method, its examples | `src/rcnum_graphrag/agent/prompts.py` | `make test` (integration tests check the facts quoted in the examples), a few real questions |
+| how the agent writes, its method, its examples | `src/rcnum_graphrag/agent/prompts.py` | `make test` (snapshot: `make snapshot`), `make eval-answers`, `make audit-gt` |
 | the agent loop (steps, budget, sources) | `src/rcnum_graphrag/agent/loop.py` | `tests/test_agent.py` (scripted model, no API calls) |
 | limits, quotas, HTTP API | `src/rcnum_graphrag/agent/api.py`, `config.py` | `tests/test_agent.py` |
-| a tool, or add one | `src/rcnum_graphrag/mcp_server/server.py` | `make mcp-test`; the agent picks new tools up automatically |
+| a tool, or add one | `src/rcnum_graphrag/mcp_server/server.py` | `make mcp-test`, `make eval-retrieval`, `make snapshot`; the agent picks new tools up automatically |
 | the person graph under answers | `agent/graph.py`, `frontend/src/features/graph/` | a question naming a person |
 | the chat UI | `frontend/src/pages/Chat.tsx`, `features/chat/` | `make web-build`, `make web-dev` |
 | the data pipeline | `src/rcnum_graphrag/kg/`, `data/manifest.yaml`, `kg/shapes/` | `make test`, `make kg` |
@@ -375,3 +393,70 @@ bill. The daily quota is the first line, the Console limit the last.
 | everyone hits the rate limit together | the real IP is lost (new proxy or CDN in front) | check the visitor IPs in `$P logs web`; configure `trusted_proxies` |
 | alerts in *Error* state | Prometheus down or the query broke | Alerting page shows the error; `$P ps prometheus` |
 | answers suddenly slower or costlier | prompt cache broken, or a prompt change | Grafana tokens panel (`cache_read`), traces on for a moment (section 5) |
+
+---
+
+## 11. CI/CD and evaluations
+
+### The workflows (`.github/workflows/`)
+
+| Workflow | When | What | Cost |
+|---|---|---|---|
+| `graphrag-ci.yml` | every push / PR touching `graphrag/` | lint, all tests (scripted model), **snapshot of what the model reads**, front-end build; **smoke job**: production config valid (only Caddy public), Caddyfile valid, every image built, stack started on a synthetic graph, `deploy/smoke.sh` through nginx, Trivy scan (fails on fixable HIGH/CRITICAL) | free |
+| `graphrag-security.yml` | every push / PR, weekly | gitleaks (whole history), pip-audit (locked deps), npm audit, actionlint | free |
+| `graphrag-eval.yml` | PRs touching the tools, agent, data or evals; weekly; by hand | **retrieval**: integration tests + retrieval evaluation on the real graph; **answers**: the real agent on the dev set | retrieval free, answers ≈ $0.05 |
+| `graphrag-deploy.yml` | tag `v*`, or by hand | build + scan + push images to GHCR, SSH deploy, real question, automatic rollback | ≈ $0.001 |
+
+Locally: `make test lint web-build` (CI's first jobs), `make smoke`, `make security`,
+`make eval-retrieval`, `make eval-answers`.
+
+### The development set (no extra question/answer data needed)
+
+The only question/answer pairs are the evaluation set, which never enters the repository or CI. So
+CI evaluates on items **generated from the graph** (`src/rcnum_graphrag/evals/devset.py`), the same
+for a given release and seed:
+
+- retrieval: historical surname spellings and toponyms → `search_entities`; "Prénom Nom" for
+  index persons → `search_entities`; two rare words of an entry's heading + its month →
+  `search_registers`. Measured: recall@1/5/10 and mean reciprocal rank.
+- answers: "what does the Council decide on <date> about « <heading> »" (was the entry read? cited?
+  does a judge model find the answer supported by its text?), "how many sittings in <month>"
+  (exact count from the graph), three out-of-scope questions (must decline, no general knowledge),
+  plus style, cost per question, p95 time and steps for every answer.
+
+Only the generator and `DEVSET_SEED` are committed: no corpus text, nothing derived from the
+evaluation set. `make audit-gt` regenerates the set and fails if an item touches an entry holding a
+reference answer or shares text with an evaluation question; the fix is to change `DEVSET_SEED`.
+CI logs and summaries contain metrics only (reports with texts stay in the runner's `build/evals/`).
+
+Thresholds live in `evals/thresholds.json` (baseline in its `_comment`). When a change improves or
+legitimately shifts a metric, update the threshold in the same PR and say why. The first baseline
+found that about 1 answer in 4 slightly misreads the Middle French of its entry (judge verdicts in
+`build/evals/answers.json` after `make eval-answers`): a real quality lead for prompt work.
+
+### Snapshot of what the model reads
+
+`tests/snapshots/model_visible.txt` holds the system prompt, the notices and every tool description
+and schema. Any change (including a docstring in `mcp_server/server.py`) fails the tests until you
+run `make snapshot` and commit the diff: prompt changes become visible in review, and the prompt
+cache stays stable (a test also checks the cached prefix is identical across questions).
+
+### The evaluation-set audit
+
+CI cannot run it (the evaluation set never leaves your machine). Two safety nets: `make hooks`
+installs a pre-push hook that runs `make audit-gt` whenever model-visible files changed (set
+`RCNUM_GROUND_TRUTH` to the evaluation files, `:`-separated); and CI posts a warning on pull
+requests that touch those files.
+
+### One-time GitHub setup
+
+| Where (repository settings) | What | For |
+|---|---|---|
+| Variables → `KG_RELEASE` | current release id, e.g. `7d1bc7f1fe12` | eval workflow |
+| Packages → `rcnum-kg` → *Manage Actions access* | add this repository (read) | eval workflow pulls the private graph |
+| Secrets → `ANTHROPIC_API_KEY_CI` | a separate key with a low spend limit | answer evaluation |
+| Environments → `production` | secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (a key only for deploys), `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <host>`); variables `DEPLOY_PATH` (the `graphrag/` directory on the server), `PUBLIC_URL`; optionally a required reviewer | deploy workflow |
+| Branch protection on `main` | require the CI and security checks; PRs only | nothing broken reaches a tag |
+
+Without these, the eval jobs skip with a notice and CI/security still run in full.
+

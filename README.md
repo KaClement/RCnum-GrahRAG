@@ -66,13 +66,14 @@ make up                      # → http://localhost:8080
 | [`graphrag/`](graphrag/) | The application: ingestion pipeline, MCP server, agent, web app, Docker setup |
 | [`graphrag/README.md`](graphrag/README.md) | Technical reference: tools, agent design, data model, observability |
 | [`graphrag/docs/MAINTAINER.md`](graphrag/docs/MAINTAINER.md) | Running, deploying and changing the project |
-| [`.github/workflows/`](.github/workflows/) | CI: lint, tests, front-end build |
+| [`.github/workflows/`](.github/workflows/) | CI (tests, smoke test of the containers), security scans, retrieval and answer evaluations, deployment |
 
 ## Evaluation hygiene
 
 The evaluation set (questions and reference answers) is kept outside this repository and never
 reaches the system: no few-shot example, UI example or test fixture comes from it, and an audit
 script checks that no part of it has leaked into the code, the prompts or the tool descriptions.
+Continuous evaluation uses a development set generated from the knowledge graph itself instead.
 
 ## Data and licences
 

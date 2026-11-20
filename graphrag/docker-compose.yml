@@ -10,7 +10,7 @@ services:
   # Read-only SPARQL endpoint. The image *is* the data release:
   # `make kg-image` builds rcnum-kg:<release id> and records it in .env.
   kg:
-    image: rcnum-kg:${KG_RELEASE:?KG_RELEASE not set - run `make kg-image` first}
+    image: ${IMAGE_REGISTRY:-}rcnum-kg:${KG_RELEASE:?KG_RELEASE not set - run `make kg-image` first}
     ports:
       - "127.0.0.1:3030:3030"   # local debugging only; agents go through the MCP server
     restart: unless-stopped
@@ -22,7 +22,7 @@ services:
     build:
       context: .
       dockerfile: mcp/Dockerfile
-    image: rcnum-mcp:${MCP_VERSION:-dev}
+    image: ${IMAGE_REGISTRY:-}rcnum-mcp:${MCP_VERSION:-dev}
     environment:
       RCNUM_SPARQL_ENDPOINT: http://kg:3030/rcnum/sparql
       RCNUM_MCP_API_KEY: ${RCNUM_MCP_API_KEY:-}            # set it before exposing publicly
@@ -42,7 +42,7 @@ services:
     build:
       context: .
       dockerfile: agent/Dockerfile
-    image: rcnum-agent:${AGENT_VERSION:-dev}
+    image: ${IMAGE_REGISTRY:-}rcnum-agent:${AGENT_VERSION:-dev}
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}                # in .env, never committed
       RCNUM_MCP_URL: http://mcp:8000/mcp
@@ -66,7 +66,7 @@ services:
   web:
     build:
       context: frontend
-    image: rcnum-web:${WEB_VERSION:-dev}
+    image: ${IMAGE_REGISTRY:-}rcnum-web:${WEB_VERSION:-dev}
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
     depends_on:

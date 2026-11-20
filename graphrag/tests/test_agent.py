@@ -1,6 +1,7 @@
 """Agent loop and web API, with a scripted stand-in for the Claude API (no key, no network)."""
 
 import json
+import re
 from types import SimpleNamespace as NS
 from typing import ClassVar
 
@@ -11,7 +12,7 @@ from rcnum_graphrag.agent import api as api_module
 from rcnum_graphrag.agent.config import Settings
 from rcnum_graphrag.agent.loop import FALLBACK_BETA, REFUSAL_ANSWER, history_messages, run_agent
 from rcnum_graphrag.agent.prompts import CONTEXT_LIMIT_NOTICE, STEP_LIMIT_NOTICE
-from rcnum_graphrag.agent.tools import ToolOutcome
+from rcnum_graphrag.agent.tools import Toolbox, ToolOutcome
 
 
 # --- fakes -----------------------------------------------------------------------
@@ -467,3 +468,27 @@ def test_an_answer_is_traced_with_genai_spans(app_factory, spans):
     assert root.attributes["rcnum.outcome"] == "done" and root.attributes["rcnum.steps"] == 2
     assert "Que décide" in root.attributes["gen_ai.input.messages"]
     assert "Réponse" in root.attributes["gen_ai.output.messages"]
+
+
+# --- prompt cache ---------------------------------------------------------------------
+# The cached prefix (tools -> system -> earlier messages) must be byte-identical across questions:
+# anything that varies there (a date, an id, an unsorted tool list) silently multiplies the cost.
+async def test_prompt_prefix_is_identical_across_questions():
+    first, second = FakeLLM(turn(text("ok"))), FakeLLM(turn(text("ok")))
+    await collect(first, question="Que sait-on de Thivent Furjod ?")
+    history = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]
+    settings = Settings(max_steps=10, fallbacks=True)
+    _ = [e async for e in run_agent(second, FakeToolbox(), "Autre question ?", settings, history)]
+    for key in ("model", "system", "tools", "thinking", "output_config", "cache_control"):
+        assert first.calls[0][key] == second.calls[0][key], key
+    assert not re.search(r"\b20\d\d\b", first.calls[0]["system"]), "no current date in the system prompt"
+
+
+async def test_tool_definitions_are_sorted_by_name():
+    class Client:
+        async def list_tools(self):
+            return NS(tools=[NS(name=n, description="", input_schema={}) for n in ("search", "describe", "get")])
+
+    box = Toolbox(Client(), Settings())
+    await box.load()
+    assert [d["name"] for d in box.definitions] == ["describe", "get", "search"]
