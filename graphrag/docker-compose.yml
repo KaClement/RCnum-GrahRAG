@@ -45,6 +45,10 @@ services:
     image: ${IMAGE_REGISTRY:-}rcnum-agent:${AGENT_VERSION:-dev}
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}                # in .env, never committed
+      RCNUM_LLM_PROVIDER: ${RCNUM_LLM_PROVIDER:-anthropic}     # bedrock: production on AWS (deploy/aws)
+      RCNUM_AGENT_THINKING_BUDGET: ${RCNUM_AGENT_THINKING_BUDGET:-0}
+      RCNUM_LLM_CALLS_PER_MINUTE: ${RCNUM_LLM_CALLS_PER_MINUTE:-0}
+      KG_RELEASE: ${KG_RELEASE}                                  # answer-cache key (RCNUM_ANSWER_CACHE, off here)
       RCNUM_MCP_URL: http://mcp:8000/mcp
       RCNUM_MCP_API_KEY: ${RCNUM_MCP_API_KEY:-}
       RCNUM_AGENT_MODEL: ${RCNUM_AGENT_MODEL:-claude-haiku-5-5}

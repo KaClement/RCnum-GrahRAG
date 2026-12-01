@@ -99,8 +99,13 @@ Conversation history: each earlier answer is sent back with the objets it was bu
 earlier answers unless asked. Without this, the model saw unsourced text in the history and
 started "confessing" that earlier answers had not been checked.
 
-Configuration: `ANTHROPIC_API_KEY`, `RCNUM_AGENT_MODEL`, `RCNUM_AGENT_EFFORT` (`low` by
-default), `RCNUM_AGENT_MAX_STEPS` (10), `RCNUM_AGENT_CONTEXT_BUDGET` (80000: input tokens per model call above which the agent answers with what it has read, under Haiku 5.5's 100K price step), `RCNUM_AGENT_RATE_LIMIT` (5 questions per minute per
+Configuration: `RCNUM_LLM_PROVIDER` (`anthropic` with `ANTHROPIC_API_KEY`, or `bedrock` with AWS
+credentials and `AWS_REGION`), `RCNUM_AGENT_MODEL` (a Bedrock id with `bedrock`, e.g.
+`eu.anthropic.claude-haiku-4-5-20251001-v1:0`), `RCNUM_AGENT_EFFORT` (`low` by
+default; ignored by Haiku 4.5, which takes `RCNUM_AGENT_THINKING_BUDGET` instead, 0 = no thinking),
+`RCNUM_LLM_CALLS_PER_MINUTE` (model calls per minute for the whole app, 0 = unlimited; extra calls wait up to
+`RCNUM_LLM_WAIT_SECONDS`, 90), `RCNUM_ANSWER_CACHE` (SQLite path of the answer cache, unset = off;
+`RCNUM_ANSWER_CACHE_TTL_HOURS`, 168), `RCNUM_AGENT_MAX_STEPS` (10), `RCNUM_AGENT_CONTEXT_BUDGET` (80000: input tokens per model call above which the agent answers with what it has read, under Haiku 5.5's 100K price step), `RCNUM_AGENT_RATE_LIMIT` (5 questions per minute per
 visitor), `RCNUM_AGENT_DAILY_LIMIT` (2000 questions per UTC day, all visitors),
 `RCNUM_AGENT_DAILY_VISITOR_LIMIT` (100 per visitor), `RCNUM_AGENT_CONCURRENCY` (8), `RCNUM_AGENT_FALLBACKS` (`auto` = on where supported, `off`),
 `RCNUM_MCP_URL` (unset = MCP server in-process), `RCNUM_MCP_API_KEY`.

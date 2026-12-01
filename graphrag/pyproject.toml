@@ -1,6 +1,6 @@
 [project]
 name = "rcnum-graphrag"
-version = "0.1.0"
+version = "0.2.0"
 description = "GraphRAG over the Registres du Conseil de Genève (RCnum)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -9,7 +9,7 @@ dependencies = ["rdflib>=7.1,<8"]
 [project.optional-dependencies]
 kg = ["pyshacl>=0.29,<1", "pyyaml>=6,<7"]                          # ingestion pipeline
 mcp = ["mcp>=2.3,<3", "httpx>=0.28,<1", "rapidfuzz>=3,<4", "uvicorn>=0.30"]  # MCP server
-agent = ["mcp>=2.3,<3", "httpx>=0.28,<1", "anthropic>=1,<2", "fastapi>=0.115", "uvicorn>=0.30"]  # LLM agent + web API
+agent = ["mcp>=2.3,<3", "httpx>=0.28,<1", "anthropic[bedrock]>=1.17,<2", "fastapi>=0.115", "uvicorn>=0.30"]  # LLM agent + web API
 # Traces over OTLP (to MLflow) and Prometheus metrics; everything stays off without it.
 observability = [
   "opentelemetry-sdk>=1.40,<2",

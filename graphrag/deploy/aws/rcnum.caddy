@@ -1,0 +1,14 @@
+# RCnum's site on the host's shared Caddy. deploy.sh replaces __SITE_ADDRESS__ (SSM /rcnum/site_address) and
+# writes the result to /opt/edge/sites/rcnum.caddy. Automatic HTTPS (Let's Encrypt, certificates on the data
+# volume), HTTP -> HTTPS redirect.
+__SITE_ADDRESS__ {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy rcnum-web:8080 {
+		# Answers stream as NDJSON: send every chunk as soon as it arrives.
+		flush_interval -1
+	}
+}

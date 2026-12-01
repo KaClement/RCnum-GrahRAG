@@ -481,7 +481,9 @@ async def test_prompt_prefix_is_identical_across_questions():
     _ = [e async for e in run_agent(second, FakeToolbox(), "Autre question ?", settings, history)]
     for key in ("model", "system", "tools", "thinking", "output_config", "cache_control"):
         assert first.calls[0][key] == second.calls[0][key], key
-    assert not re.search(r"\b20\d\d\b", first.calls[0]["system"]), "no current date in the system prompt"
+    system = first.calls[0]["system"]
+    assert system[-1]["cache_control"] == {"type": "ephemeral"}, "tools + system cached across questions"
+    assert not re.search(r"\b20\d\d\b", system[0]["text"]), "no current date in the system prompt"
 
 
 async def test_tool_definitions_are_sorted_by_name():
@@ -492,3 +494,88 @@ async def test_tool_definitions_are_sorted_by_name():
     box = Toolbox(Client(), Settings())
     await box.load()
     assert [d["name"] for d in box.definitions] == ["describe", "get", "search"]
+
+
+# --- Bedrock / legacy models, model-call budget, answer cache ---------------------------
+async def test_request_shape_for_haiku_4_5_on_bedrock():
+    llm = FakeLLM(turn(text("ok")))
+    await collect(llm, provider="bedrock", model="eu.anthropic.claude-haiku-4-5-20251001-v1:0", fallbacks=False)
+    p = llm.calls[0]
+    assert "output_config" not in p and "thinking" not in p, "Haiku 4.5 rejects effort; thinking off by default"
+    assert p["cache_control"] == {"type": "ephemeral"} and "betas" not in p
+    llm = FakeLLM(turn(text("ok")))
+    await collect(llm, model="eu.anthropic.claude-haiku-4-5-20251001-v1:0", thinking_budget=2048)
+    assert llm.calls[0]["thinking"] == {"type": "enabled", "budget_tokens": 2048}
+
+
+def test_bedrock_provider_never_sends_fallbacks(monkeypatch):
+    monkeypatch.setenv("RCNUM_LLM_PROVIDER", "bedrock")
+    monkeypatch.setenv("RCNUM_AGENT_MODEL", "claude-opus-5-5")
+    monkeypatch.setenv("RCNUM_AGENT_FALLBACKS", "on")
+    assert Settings().fallbacks is False
+
+
+async def test_call_budget_waits_then_gives_up(monkeypatch):
+    from rcnum_graphrag.agent import llm as llm_module
+
+    clock = [1000.0]
+    monkeypatch.setattr(llm_module.time, "monotonic", lambda: clock[0])
+
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(llm_module.asyncio, "sleep", fake_sleep)
+    budget = llm_module.CallBudget(per_minute=2, max_wait=90)
+    assert await budget.acquire() == 0 and await budget.acquire() == 0
+    assert await budget.acquire() == 60  # third call in the minute: waits for the first slot to free up
+    short = llm_module.CallBudget(per_minute=1, max_wait=10)
+    await short.acquire()
+    with pytest.raises(llm_module.BudgetExhausted):
+        await short.acquire()
+
+
+async def test_loop_reports_an_exhausted_budget_in_band():
+    from rcnum_graphrag.agent.llm import BudgetExhausted
+
+    class Spent:
+        async def acquire(self):
+            raise BudgetExhausted
+
+    llm = FakeLLM(turn(text("ok")))
+    s = Settings(max_steps=10, fallbacks=False)
+    events = [e async for e in run_agent(llm, FakeToolbox(), "Q ?", s, budget=Spent())]
+    assert events[-1]["type"] == "error" and "sollicité" in events[-1]["message"] and llm.calls == []
+
+
+def test_answer_cache_replays_grounded_first_questions(app_factory, tmp_path):
+    grounded = [turn(tool_use("t1", "get_objet", {"objet": "doc:O-41-6-11"})), turn(text("Réponse (RC 41, f. 13)."))]
+    llm = FakeLLM(*grounded, *grounded, *grounded)
+    app = app_factory(llm, answer_cache_path=str(tmp_path / "answers.sqlite"), daily_limit_per_visitor=2)
+    with TestClient(app) as http:
+        first = ask(http, "Que décide le Conseil sur la peste ?")
+        again = ask(http, "  que décide le conseil sur la PESTE  ")  # same question once normalised
+        assert http.post("/api/ask", json={"question": "Autre ?"}).status_code == 200  # the budget is intact
+        assert len(llm.calls) == 4, "2 calls per answered question, none for the repeated one"
+        with http.stream("POST", "/api/ask", headers={"X-Real-IP": "203.0.113.9"},
+                         json={"question": "Que décide le Conseil sur la peste ?",
+                               "history": [{"role": "user", "content": "x"}]}) as r:  # fmt: skip
+            followup = [json.loads(line) for line in r.iter_lines() if line]
+    assert again[-1]["cached"] is True and again[0]["cached"] is True
+    assert again[-1]["answer"] == first[-1]["answer"] and again[-1]["sources"] == first[-1]["sources"]
+    assert [e["type"] for e in again] == [e["type"] for e in first]
+    assert "cached" not in followup[-1], "follow-ups depend on their history: never served from the cache"
+
+
+def test_answer_cache_skips_ungrounded_answers(app_factory, tmp_path):
+    llm = FakeLLM(turn(text("Bonjour.")), turn(text("Bonjour.")))
+    with TestClient(app_factory(llm, answer_cache_path=str(tmp_path / "answers.sqlite"))) as http:
+        ask(http, "Bonjour")
+        assert "cached" not in ask(http, "Bonjour")[-1]
+    assert len(llm.calls) == 2
+
+
+def test_cache_key_changes_with_the_data_release():
+    from rcnum_graphrag.agent.cache import cache_key
+
+    a, b = Settings(kg_release="r1"), Settings(kg_release="r2")
+    assert cache_key("Q ?", a) == cache_key(" q", a) != cache_key("Q ?", b)

@@ -28,6 +28,7 @@ from opentelemetry.trace import Span, StatusCode
 
 from ..telemetry import clip
 from .config import Settings
+from .llm import BudgetExhausted, CallBudget, model_options
 from .prompts import CONTEXT_LIMIT_NOTICE, STEP_LIMIT_NOTICE, SYSTEM_PROMPT
 from .tools import Toolbox, ToolOutcome, validate_arguments
 
@@ -42,6 +43,11 @@ UI_PREVIEW_CHARS = 6000
 EVIDENCE_TOOLS = frozenset({"search_registers", "get_sessions", "get_objet", "find_mentions", "describe_entity",
                             "sparql_query", "search_entities", "get_person_graph"})  # fmt: skip
 REFUSAL_ANSWER = "Je ne peux pas répondre à cette question."
+BUSY_MESSAGE = "L'assistant est très sollicité. Réessayez dans quelques minutes."
+# The system prompt carries its own cache breakpoint: tools + system (about 5,400 tokens) are then shared by
+# every question, while the top-level `cache_control` caches the growing conversation within one question.
+# Two breakpoints of the four allowed; Haiku 4.5 caches only prefixes of 4,096 tokens or more.
+SYSTEM_BLOCKS = [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]
 _PROVENANCE_TAG = re.compile(r"\s*<sources_consultees>.*?(</sources_consultees>|$)", re.DOTALL)
 # The model ends its answer with the objets it relied on; the tag is stripped before display.
 _USED_TAG = re.compile(r"\s*<sources_utilisees>(.*?)(</sources_utilisees>|$)", re.DOTALL)
@@ -147,6 +153,7 @@ async def run_agent(
     settings: Settings,
     history: list[dict] | None = None,
     trace_context: Context | None = None,
+    budget: CallBudget | None = None,
 ) -> AsyncIterator[dict]:
     messages: list[dict] = [
         *history_messages(history, settings.max_history_messages),
@@ -163,11 +170,10 @@ async def run_agent(
         params: dict[str, Any] = {
             "model": settings.model,
             "max_tokens": settings.max_tokens,
-            "system": SYSTEM_PROMPT,
+            "system": SYSTEM_BLOCKS,
             "tools": toolbox.definitions,
             "messages": messages,
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": settings.effort},
+            **model_options(settings),
             "cache_control": {"type": "ephemeral"},
             **extra,
         }
@@ -178,6 +184,14 @@ async def run_agent(
         span = _chat_span(settings, step, trace_context)
         try:
             for attempt in range(3):
+                if budget is not None:
+                    try:
+                        if waited := await budget.acquire():
+                            span.set_attribute("rcnum.budget_wait_ms", int(waited * 1000))
+                    except BudgetExhausted:
+                        log.warning("model-call budget exhausted at step %s", step)
+                        yield {"type": "error", "message": BUSY_MESSAGE}
+                        return
                 try:
                     async with client.beta.messages.stream(**params) as stream:
                         async for event in stream:
@@ -276,7 +290,7 @@ def _chat_span(settings: Settings, step: int, parent: Context | None) -> Span:
         context=parent,
         attributes={
             "gen_ai.operation.name": "chat",
-            "gen_ai.provider.name": "anthropic",
+            "gen_ai.provider.name": "aws.bedrock" if settings.provider == "bedrock" else "anthropic",
             "gen_ai.request.model": settings.model,
             "rcnum.step": step,
             "rcnum.effort": settings.effort,

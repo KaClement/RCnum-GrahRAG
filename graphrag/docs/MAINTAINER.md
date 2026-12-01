@@ -85,6 +85,10 @@ unchanged: `localhost:8000` is the tunnel's end.
 
 ## 3. First deployment
 
+**Production runs on AWS**, on the EC2 host shared with AR6 Explorer, deployed by the `graphrag deploy`
+workflow on every merge to `main`: see [AWS.md](AWS.md). The steps below are for any other server
+(self-hosting), deployed by hand with `deploy/deploy.sh` or `make prod-up`.
+
 Target: one Linux VPS with **4 GB of RAM** (the graph alone takes up to 2 GB), Docker and the
 Compose plugin, a domain name.
 
@@ -122,7 +126,7 @@ Compose plugin, a domain name.
    docker save rcnum-kg:$KG_RELEASE | gzip | ssh rcnum@server 'gunzip | docker load'
    ```
 6. **Start.** `make prod-config` (check the merged file: only `caddy` publishes ports), then
-   push a tag to run the deploy workflow (section 11), or `make prod-up` to build on the server.
+   `deploy/deploy.sh <tag>` on the server, or `make prod-up` to build on the server.
    Caddy gets the certificate within a minute.
 7. **Check.**
    ```bash
@@ -216,17 +220,13 @@ it stores the **full text of every question and answer**. So:
 git switch -c fix/something          # never work on main directly
 make test lint web-build             # the fast part of CI; `make smoke` for the containers
 git push -u origin fix/something     # open a PR: CI, security and (if relevant) eval workflows run
-# after merging to main
-git switch main && git pull
-git tag v1.3.0 && git push --tags    # the deploy workflow builds, pushes, deploys, smoke-tests
+# merging to main deploys to AWS: CI, images built and scanned once, pushed to ECR, rolled out on the
+# host, a real question through the public URL, automatic rollback if it fails (AWS.md)
 ```
 
-The deploy workflow (section 11) does the rest: images built and scanned once in CI, pulled by the
-server, a real question asked through the public URL, automatic rollback if it fails.
-
-**By hand** (no workflow, or to redeploy): on the server, `deploy/deploy.sh v1.3.0`;
-**rollback**: `deploy/deploy.sh --rollback` (previous tag, recorded in `.deploy-state`).
-Without a registry at all, `git pull && make prod-up` still builds on the server.
+**Rollback on AWS**: `sudo bash /opt/rcnum/deploy.sh --rollback` on the host (AWS.md, Operations).
+**Self-hosted server**: `deploy/deploy.sh v1.3.0`, rollback `deploy/deploy.sh --rollback`, or
+`git pull && make prod-up` to build on the server.
 
 ### Data (a new knowledge-graph release)
 
@@ -236,7 +236,8 @@ make kg-lock kg                      # lock checksums, build, validate, image, v
 make test                            # integration tests check the few-shot facts still hold
 make eval-retrieval                  # retrieval quality on the new release (free)
 make audit-gt GT="<path outside the repo>/ground_truth.txt"   # also re-checks the generated dev set
-make kg-push                         # to GHCR, for CI and the server
+make kg-push-aws                     # to ECR + /rcnum/kg_release; then re-run the deploy workflow
+make kg-push                         # to GHCR, for CI and a self-hosted server
 # GitHub: set the repository variable KG_RELEASE=<new id>, run the eval workflow by hand
 # on the server: set KG_RELEASE=<new id> in .env, then
 deploy/deploy.sh --current           # or make prod-up
@@ -405,7 +406,7 @@ bill. The daily quota is the first line, the Console limit the last.
 | `graphrag-ci.yml` | every push / PR touching `graphrag/` | lint, all tests (scripted model), **snapshot of what the model reads**, front-end build; **smoke job**: production config valid (only Caddy public), Caddyfile valid, every image built, stack started on a synthetic graph, `deploy/smoke.sh` through nginx, Trivy scan (fails on fixable HIGH/CRITICAL) | free |
 | `graphrag-security.yml` | every push / PR, weekly | gitleaks (whole history), pip-audit (locked deps), npm audit, actionlint | free |
 | `graphrag-eval.yml` | PRs touching the tools, agent, data or evals; weekly; by hand | **retrieval**: integration tests + retrieval evaluation on the real graph; **answers**: the real agent on the dev set | retrieval free, answers ≈ $0.05 |
-| `graphrag-deploy.yml` | tag `v*`, or by hand | build + scan + push images to GHCR, SSH deploy, real question, automatic rollback | ≈ $0.001 |
+| `graphrag-deploy.yml` | merge to `main`, or by hand | CI, then build + scan + push images to ECR, deploy on the shared AWS host through SSM, real question, automatic rollback ([AWS.md](AWS.md)) | ≈ $0.003 |
 
 Locally: `make test lint web-build` (CI's first jobs), `make smoke`, `make security`,
 `make eval-retrieval`, `make eval-answers`.
@@ -455,7 +456,7 @@ requests that touch those files.
 | Variables → `KG_RELEASE` | current release id, e.g. `7d1bc7f1fe12` | eval workflow |
 | Packages → `rcnum-kg` → *Manage Actions access* | add this repository (read) | eval workflow pulls the private graph |
 | Secrets → `ANTHROPIC_API_KEY_CI` | a separate key with a low spend limit | answer evaluation |
-| Environments → `production` | secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (a key only for deploys), `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <host>`); variables `DEPLOY_PATH` (the `graphrag/` directory on the server), `PUBLIC_URL`; optionally a required reviewer | deploy workflow |
+| Environments → `production` | restricted to `main` (the AWS deploy role trusts only this environment); repository variables `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `AWS_BUCKET`, `PUBLIC_URL` from `terraform -chdir=graphrag/infra output github_variables` | deploy workflow |
 | Branch protection on `main` | require the CI and security checks; PRs only | nothing broken reaches a tag |
 
 Without these, the eval jobs skip with a notice and CI/security still run in full.

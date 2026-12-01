@@ -6,7 +6,7 @@ IMAGE_REGISTRY ?= $(shell sed -n 's/^IMAGE_REGISTRY=//p' .env 2>/dev/null)
 .PHONY: help install test lint kg-lock kg-check kg-build kg-image kg-up kg-verify kg kg-down \
         mcp-image up mcp-test down audit-gt agent-dev web-install web-dev web-build images \
         prod-up prod-down prod-logs prod-config \
-        snapshot eval-retrieval eval-answers smoke security hooks kg-push
+        snapshot eval-retrieval eval-answers smoke security hooks kg-push kg-push-aws
 
 help:  ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-11s %s\n", $$1, $$2}'
@@ -110,6 +110,17 @@ kg-push:  ## Push the current kg image to the registry (IMAGE_REGISTRY=ghcr.io/<
 	@test -n "$(IMAGE_REGISTRY)" || (echo "Set IMAGE_REGISTRY=ghcr.io/<owner>/ in .env" && exit 1)
 	docker tag rcnum-kg:$(RELEASE) $(IMAGE_REGISTRY)rcnum-kg:$(RELEASE)
 	docker push $(IMAGE_REGISTRY)rcnum-kg:$(RELEASE)
+
+AWS_REGION ?= eu-central-1
+
+kg-push-aws:  ## Push the current kg image to ECR and make it the release the AWS host serves (next deploy)
+	@test -n "$(RELEASE)" || (echo "No release yet: run 'make kg-build kg-image'" && exit 1)
+	$(eval REGISTRY := $(shell aws sts get-caller-identity --query Account --output text).dkr.ecr.$(AWS_REGION).amazonaws.com)
+	aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(REGISTRY)
+	docker tag rcnum-kg:$(RELEASE) $(REGISTRY)/rcnum-kg:$(RELEASE)
+	docker push $(REGISTRY)/rcnum-kg:$(RELEASE)
+	aws ssm put-parameter --region $(AWS_REGION) --name /rcnum/kg_release --type String --overwrite --value $(RELEASE) >/dev/null
+	@echo "kg release $(RELEASE) pushed; redeploy (graphrag deploy workflow) to serve it"
 
 PROD = docker compose -f docker-compose.yml -f docker-compose.prod.yml
 

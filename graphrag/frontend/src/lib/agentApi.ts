@@ -92,7 +92,11 @@ export async function askAgent(
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `Erreur ${response.status}`);
+    const fallback =
+      response.status === 429
+        ? "Trop de questions en peu de temps. Réessayez dans une minute."
+        : `Erreur ${response.status}`;
+    throw new Error(body.detail || fallback);
   }
   if (!response.body) throw new Error("Le flux n'est pas pris en charge par ce navigateur.");
 

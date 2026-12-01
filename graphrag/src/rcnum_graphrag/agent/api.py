@@ -16,6 +16,7 @@ import time
 from collections import Counter, defaultdict, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import anthropic
@@ -28,9 +29,11 @@ from pydantic import BaseModel, Field
 
 from .. import metrics
 from ..telemetry import clip, setup_tracing
+from .cache import AnswerCache, cache_key, cacheable
 from .config import Settings
 from .graph import person_graph
-from .loop import run_agent, tracer
+from .llm import CallBudget, make_client
+from .loop import BUSY_MESSAGE, run_agent, tracer
 from .tools import open_toolbox
 
 log = logging.getLogger("rcnum.agent")
@@ -116,9 +119,13 @@ def create_app(settings: Settings | None = None, llm: anthropic.AsyncAnthropic |
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.llm = llm or anthropic.AsyncAnthropic(max_retries=3)
+        app.state.llm = llm or make_client(settings)
+        app.state.budget = CallBudget(settings.llm_calls_per_minute, settings.llm_wait_seconds)
+        app.state.cache = AnswerCache.from_settings(settings)
         yield
         await app.state.llm.close()
+        if app.state.cache is not None:
+            app.state.cache.close()
 
     app = FastAPI(title="RCnum agent", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     if settings.cors_origins:
@@ -146,29 +153,60 @@ def create_app(settings: Settings | None = None, llm: anthropic.AsyncAnthropic |
             metrics.REJECTED.labels(reason="invalid").inc()
             raise HTTPException(422, f"La question doit faire entre 1 et {settings.max_question_chars} caractères.")
         visitor = client_key(request)
-        if spent := quota.exceeded(visitor):
-            metrics.REJECTED.labels(reason=spent).inc()
-            raise HTTPException(429, "Le nombre de questions autorisé pour aujourd'hui est atteint. Revenez demain.")
         if not limiter.allow(visitor):
             metrics.REJECTED.labels(reason="rate_limit").inc()
             raise HTTPException(429, "Trop de questions en peu de temps. Réessayez dans une minute.")
+        headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+        # A first question already answered: replayed, no model call, so outside the daily budgets.
+        cache: AnswerCache | None = request.app.state.cache
+        key = cache_key(question, settings) if cache is not None and not body.history else None
+        if key and (events := cache.get(key)):
+            metrics.ANSWER_CACHE.labels(result="hit").inc()
+            return StreamingResponse(_replay(events), media_type="application/x-ndjson", headers=headers)
+        if key:
+            metrics.ANSWER_CACHE.labels(result="miss").inc()
+        if spent := quota.exceeded(visitor):
+            metrics.REJECTED.labels(reason=spent).inc()
+            raise HTTPException(429, "Le nombre de questions autorisé pour aujourd'hui est atteint. Revenez demain.")
         if slots.locked():
             metrics.REJECTED.labels(reason="busy").inc()
             raise HTTPException(503, "L'assistant est très sollicité. Réessayez dans un instant.")
         quota.record(visitor)
         history = [t.model_dump() for t in body.history]
-        return StreamingResponse(
-            _stream(request.app.state.llm, settings, question, history, slots),
-            media_type="application/x-ndjson",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+        run = Run(request.app.state.llm, settings, slots, request.app.state.budget, cache if key else None, key)
+        return StreamingResponse(_stream(run, question, history), media_type="application/x-ndjson", headers=headers)
 
     return app
 
 
-async def _stream(
-    llm: anthropic.AsyncAnthropic, settings: Settings, question: str, history: list[dict], slots: asyncio.Semaphore
-) -> AsyncIterator[bytes]:
+@dataclass
+class Run:
+    """What one agent run needs besides the question: shared clients and limits, and where to cache it."""
+
+    llm: anthropic.AsyncAnthropic
+    settings: Settings
+    slots: asyncio.Semaphore
+    budget: CallBudget | None = None
+    cache: AnswerCache | None = None
+    cache_key: str | None = None
+
+
+def _line(event: dict) -> bytes:
+    return (json.dumps(event, ensure_ascii=False, default=str) + "\n").encode()
+
+
+async def _replay(events: list[dict]) -> AsyncIterator[bytes]:
+    """A cached answer, sent as it was first streamed; `cached` on start and final tells the interface."""
+    metrics.QUESTIONS.labels(outcome="cached").inc()
+    for event in events:
+        if event.get("type") in ("start", "final"):
+            event = {**event, "cached": True}
+        yield _line(event)
+
+
+async def _stream(run: Run, question: str, history: list[dict]) -> AsyncIterator[bytes]:
+    llm, settings, slots = run.llm, run.settings, run.slots
+    recorded: list[dict] = []  # the events of this run, stored in the answer cache if it ends well
     started = time.perf_counter()
     outcome = "cancelled"  # unless a final or error event is reached (client gone mid-answer)
     first_text: dict[int, float] = {}  # step -> first streamed text, for the time to the answer's first text
@@ -177,7 +215,7 @@ async def _stream(
     root = tracer.start_span("invoke_agent rcnum", attributes={
         "gen_ai.operation.name": "invoke_agent",
         "gen_ai.agent.name": "rcnum",
-        "gen_ai.provider.name": "anthropic",
+        "gen_ai.provider.name": "aws.bedrock" if settings.provider == "bedrock" else "anthropic",
         "gen_ai.request.model": settings.model,
         "gen_ai.input.messages": question_attr,
         "rcnum.effort": settings.effort,
@@ -191,7 +229,8 @@ async def _stream(
         async with slots:
             try:
                 async with open_toolbox(settings) as toolbox:
-                    async for event in run_agent(llm, toolbox, question, settings, history, root_context):
+                    events = run_agent(llm, toolbox, question, settings, history, root_context, run.budget)
+                    async for event in events:
                         kind = event["type"]
                         if kind == "text":
                             first_text.setdefault(event["step"], time.perf_counter())
@@ -206,14 +245,24 @@ async def _stream(
                             with trace.use_span(root, end_on_exit=False):  # no yield inside
                                 graph = await person_graph(toolbox, question, event["sources"])
                             if graph:
-                                yield (json.dumps(graph, ensure_ascii=False) + "\n").encode()
+                                recorded.append(graph)
+                                yield _line(graph)
                             event["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
                             event["sparql_queries"] = toolbox.queries  # includes the person graph's queries
                             outcome = "refusal" if event["stop_reason"] == "refusal" else "done"
                             _record_answer(event, started, first_text, root, http_span)
                             log.info("answered in %s steps, %s ms, usage %s", event["steps"], event["elapsed_ms"],
                                      event["usage"])  # fmt: skip
-                        yield (json.dumps(event, ensure_ascii=False, default=str) + "\n").encode()
+                            if run.cache is not None and run.cache_key and cacheable(event):
+                                run.cache.put(run.cache_key, [*recorded, event])
+                                metrics.ANSWER_CACHE.labels(result="store").inc()
+                        if kind not in ("thinking", "text"):
+                            recorded.append(event)
+                        elif recorded and recorded[-1]["type"] == kind and recorded[-1]["step"] == event["step"]:
+                            recorded[-1] = {**recorded[-1], "text": recorded[-1]["text"] + event["text"]}
+                        else:
+                            recorded.append(dict(event))
+                        yield _line(event)
             except Exception as exc:  # the stream has started: report errors in-band
                 outcome = "error"
                 log.exception("agent run failed")
@@ -264,12 +313,14 @@ def _root_cause(exc: BaseException) -> BaseException:
 
 def _user_message(exc: BaseException) -> str:
     exc = _root_cause(exc)
-    if isinstance(exc, anthropic.AuthenticationError) or (
-        isinstance(exc, TypeError) and "authentication method" in str(exc)
+    if (
+        isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError)
+        or (isinstance(exc, TypeError) and "authentication method" in str(exc))
+        or type(exc).__name__ in ("NoCredentialsError", "PartialCredentialsError", "NoRegionError")  # botocore
     ):
         return "Le service de langage n'est pas configuré (clé API absente ou invalide)."
     if isinstance(exc, anthropic.RateLimitError):
-        return "Le service de langage est saturé. Réessayez dans un instant."
+        return BUSY_MESSAGE
     if isinstance(exc, anthropic.APIStatusError) and exc.status_code >= 500:
         return "Le service de langage est momentanément indisponible."
     if isinstance(exc, anthropic.APIConnectionError):
@@ -283,11 +334,14 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("RCNUM_AGENT_PORT", "8080")))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    settings = Settings()
+    if settings.provider == "anthropic" and not os.environ.get("ANTHROPIC_API_KEY"):
         log.warning("ANTHROPIC_API_KEY is not set: every question will fail")
+    log.info("model %s via %s, %s model calls/min, answer cache %s", settings.model, settings.provider,
+             settings.llm_calls_per_minute or "unlimited", settings.answer_cache_path or "off")  # fmt: skip
     import uvicorn
 
-    app = create_app()
+    app = create_app(settings)
     if setup_tracing("rcnum-agent"):
         _instrument_http(app)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=False)

@@ -1,0 +1,80 @@
+# RCnum on the shared EC2 host (m7i-flex.large, 7.6 GB, shared with AR6 Explorer: ~1.2 GB), started by deploy.sh with --env-file .env:
+# REGISTRY, IMAGE_TAG, AWS_REGION and the /rcnum/* SSM parameters (KG_RELEASE, MCP_API_KEY, AGENT_MODEL ...).
+# No published ports: the host's shared Caddy (Compose project "edge") reaches the web container as
+# rcnum-web:8080 on the external "edge" network. Everything else stays on this project's own network.
+# Memory limits keep the whole stack under ~2.3 GB (measured peak ~0.9 GB), so a leak cannot starve the other
+# app. No metrics or traces stack here (Prometheus, Grafana, MLflow): kept off the shared host.
+name: rcnum
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]                       # every service runs as a non-root user on a port above 1024
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }   # nginx logs hold visitor IPs: keep them short
+
+services:
+  # Read-only SPARQL endpoint; the image is the data release (pushed by `make kg-push-aws`)
+  kg:
+    <<: *hardening
+    image: ${REGISTRY:?}/rcnum-kg:${KG_RELEASE:?set /rcnum/kg_release (make kg-push-aws)}
+    environment:
+      JVM_ARGS: -Xmx1g                  # resident ~600 MB measured under the retrieval eval
+    mem_limit: 1400m
+
+  mcp:
+    <<: *hardening
+    image: ${REGISTRY:?}/rcnum-mcp:${IMAGE_TAG:?}
+    environment:
+      RCNUM_SPARQL_ENDPOINT: http://kg:3030/rcnum/sparql
+      RCNUM_MCP_API_KEY: ${MCP_API_KEY:?}
+      RCNUM_MCP_ALLOWED_HOSTS: mcp:*
+      OTEL_SDK_DISABLED: "true"
+    depends_on:
+      kg: { condition: service_healthy }
+    mem_limit: 256m
+
+  # Claude Haiku 4.5 on Amazon Bedrock, signed with the instance role (no API key on the host)
+  agent:
+    <<: *hardening
+    image: ${REGISTRY:?}/rcnum-agent:${IMAGE_TAG:?}
+    environment:
+      RCNUM_MCP_URL: http://mcp:8000/mcp
+      RCNUM_MCP_API_KEY: ${MCP_API_KEY:?}
+      RCNUM_LLM_PROVIDER: bedrock
+      AWS_REGION: ${AWS_REGION:?}
+      RCNUM_AGENT_MODEL: ${AGENT_MODEL:?}
+      RCNUM_AGENT_THINKING_BUDGET: ${AGENT_THINKING_BUDGET:-0}
+      # Limits. Bedrock allows 10 model calls per minute for Haiku 4.5 in this account, shared with AR6
+      # Explorer: this app takes at most 6 (a question makes 2 to 8 calls; extra calls wait, up to 90 s).
+      RCNUM_LLM_CALLS_PER_MINUTE: ${LLM_CALLS_PER_MINUTE:-6}
+      RCNUM_AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-8}
+      RCNUM_AGENT_CONCURRENCY: ${AGENT_CONCURRENCY:-2}
+      RCNUM_AGENT_RATE_LIMIT: ${AGENT_RATE_LIMIT:-3}                   # questions per minute per visitor
+      RCNUM_AGENT_DAILY_LIMIT: ${AGENT_DAILY_LIMIT:-100}               # questions per UTC day, everyone
+      RCNUM_AGENT_DAILY_VISITOR_LIMIT: ${AGENT_DAILY_VISITOR_LIMIT:-20}
+      # Answers to first questions, replayed without a model call (on the data volume: survives redeploys)
+      RCNUM_ANSWER_CACHE: /cache/answers.sqlite
+      KG_RELEASE: ${KG_RELEASE:?}       # part of the cache key: a new data release starts a fresh cache
+      OTEL_SDK_DISABLED: "true"
+    volumes:
+      - /data/rcnum/cache:/cache
+    depends_on:
+      mcp: { condition: service_healthy }
+    mem_limit: 512m
+
+  web:
+    <<: *hardening
+    image: ${REGISTRY:?}/rcnum-web:${IMAGE_TAG:?}
+    networks:
+      default: {}
+      edge:
+        aliases: [rcnum-web]            # the name the shared Caddy uses (unique across the apps on the host)
+    depends_on:
+      agent: { condition: service_healthy }
+    mem_limit: 96m
+
+networks:
+  edge:
+    external: true                      # created by deploy.sh (docker network create edge)

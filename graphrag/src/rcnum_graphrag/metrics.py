@@ -37,7 +37,9 @@ def _metric(kind: str, name: str, doc: str, labels: tuple[str, ...] = (), **kwar
 
 # --- agent -----------------------------------------------------------------------------------------
 QUESTIONS = _metric("Counter", "rcnum_agent_questions", "Questions answered, by outcome "
-                    "(done, refusal, error, cancelled).", ("outcome",))  # fmt: skip
+                    "(done, cached, refusal, error, cancelled).", ("outcome",))  # fmt: skip
+ANSWER_CACHE = _metric("Counter", "rcnum_agent_answer_cache", "Answer cache lookups and writes (hit, miss, store).",
+                       ("result",))  # fmt: skip
 REJECTED = _metric("Counter", "rcnum_agent_rejected", "Questions refused before the agent ran (rate_limit, "
                    "daily_limit, daily_visitor_limit, busy, invalid).", ("reason",))  # fmt: skip
 IN_FLIGHT = _metric("Gauge", "rcnum_agent_in_flight", "Agent runs in progress.")

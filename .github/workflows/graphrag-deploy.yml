@@ -1,85 +1,127 @@
-# Deployment on a version tag (git tag v1.2.0 && git push --tags), or by hand for an existing tag.
-#   images  build the MCP, agent and web images once and push them to GHCR, tagged with the version:
-#           the server runs exactly what was built and scanned here
-#   deploy  over SSH: deploy/deploy.sh <tag> on the server (pull, restart, wait healthy), then a real
-#           question through the public URL; if anything fails, the previous tag is redeployed
+# On merge to main (graphrag/**): CI (graphrag-ci.yml) -> x86_64 images built once, scanned, pushed to ECR ->
+# rolled out on the shared EC2 host through SSM Run Command (graphrag/deploy/aws/deploy.sh, which rolls back
+# if the release is not healthy) -> one real question through the public URL (rollback if it fails).
+# The knowledge-graph image is not built here (the source data is not in the repository): make kg-push-aws.
 #
-# Setup (once, see docs/MAINTAINER.md): environment "production" (optionally with a required
-# reviewer) holding the secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS and the
-# variables DEPLOY_PATH (graphrag/ directory on the server) and PUBLIC_URL (https://your-domain).
+# Setup (once, see docs/MAINTAINER.md "AWS"): terraform apply in graphrag/infra; environment "production"
+# restricted to main; repository variables from `terraform -chdir=graphrag/infra output github_variables`:
+# AWS_REGION, AWS_DEPLOY_ROLE_ARN, AWS_BUCKET, PUBLIC_URL. Until they exist, the workflow stops after CI.
 name: graphrag deploy
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["graphrag/**", ".github/workflows/graphrag-ci.yml", ".github/workflows/graphrag-deploy.yml"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Existing tag to deploy (e.g. v1.2.0)"
-        required: true
 
 permissions:
   contents: read
+  id-token: write   # GitHub OIDC -> AWS role, no stored keys
 
 concurrency:
   group: deploy-production
   cancel-in-progress: false   # never interrupt a deployment halfway
 
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}   # immutable tags
+  TRIVY_IMAGE: aquasec/trivy:0.65.0
 
 jobs:
+  ci:
+    uses: ./.github/workflows/graphrag-ci.yml
+
   images:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+    needs: ci
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest   # x86_64, like the host
+    environment: production  # the deploy role only trusts this environment
+    strategy:
+      matrix:
+        include:
+          - { service: mcp, context: graphrag, file: graphrag/mcp/Dockerfile }
+          - { service: agent, context: graphrag, file: graphrag/agent/Dockerfile }
+          - { service: web, context: graphrag/frontend, file: graphrag/frontend/Dockerfile }
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
-          ref: ${{ env.TAG }}
-      - name: Build, scan and push the images
-        working-directory: graphrag
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          load: true   # scanned below, then pushed as is
+          pull: true
+          tags: ${{ steps.ecr.outputs.registry }}/rcnum-${{ matrix.service }}:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=rcnum-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=rcnum-${{ matrix.service }}
+      - name: Image vulnerabilities (fail on fixable HIGH/CRITICAL)
         run: |
-          registry="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY_OWNER")/"
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          export IMAGE_REGISTRY="$registry" MCP_VERSION="$TAG" AGENT_VERSION="$TAG" WEB_VERSION="$TAG" KG_RELEASE=unused
-          docker compose build --pull mcp agent web
-          for svc in mcp agent web; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.65.0 image --quiet \
-              --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln --exit-code 1 "${registry}rcnum-$svc:$TAG"
-          done
-          docker compose push mcp agent web
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image --quiet \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            "${{ steps.ecr.outputs.registry }}/rcnum-${{ matrix.service }}:$IMAGE_TAG"
+      - name: Push the scanned image
+        run: docker push "${{ steps.ecr.outputs.registry }}/rcnum-${{ matrix.service }}:$IMAGE_TAG"
 
   deploy:
     needs: images
     runs-on: ubuntu-latest
     environment: production
+    env:
+      BUCKET: ${{ vars.AWS_BUCKET }}
     steps:
       - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
-          ref: ${{ env.TAG }}
-      - name: SSH setup
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload the deploy bundle
+        run: aws s3 cp --only-show-errors --recursive graphrag/deploy/aws "s3://$BUCKET/deploy/bundles/$IMAGE_TAG/"
+      - name: Find the host
         run: |
-          install -d -m 700 ~/.ssh
-          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
-          echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-          printf 'Host prod\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/id_deploy\n' \
-            "${{ secrets.DEPLOY_HOST }}" "${{ secrets.DEPLOY_USER }}" > ~/.ssh/config
-      - name: Deploy
-        id: deploy
+          INSTANCE=$(aws ec2 describe-instances \
+            --filters Name=tag:Project,Values=ipcc-rag Name=instance-state-name,Values=running \
+            --query 'Reservations[].Instances[0].InstanceId' --output text)
+          if [ -z "$INSTANCE" ] || [ "$INSTANCE" = None ]; then
+            echo "::error::No running host (stopped, or a spot replacement is starting). Re-run this job later."
+            exit 1
+          fi
+          echo "INSTANCE=$INSTANCE" >> "$GITHUB_ENV"
+          cat > run.sh <<'SH'
+          # run.sh <command...>: run a shell command on the host through SSM, print its output, fail if it fails
+          jq -n --arg c "$*" '{commands: [$c]}' > params.json
+          CMD=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "rcnum $IMAGE_TAG" --timeout-seconds 1200 --parameters file://params.json \
+            --query Command.CommandId --output text)
+          STATUS=Pending
+          for _ in $(seq 1 120); do   # up to 20 minutes: image pulls + start
+            sleep 10
+            STATUS=$(aws ssm get-command-invocation --command-id "$CMD" --instance-id "$INSTANCE" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$CMD" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          echo "status: $STATUS"
+          [ "$STATUS" = Success ]
+          SH
+      - name: Roll out on the host
+        id: rollout
         run: |
-          # shellcheck disable=SC2029  # TAG is expanded here on purpose
-          ssh prod "cd '${{ vars.DEPLOY_PATH }}' && git fetch --tags --quiet && git checkout --quiet '$TAG' && deploy/deploy.sh '$TAG'"
+          bash run.sh "mkdir -p /opt/rcnum && aws s3 cp --recursive --only-show-errors s3://$BUCKET/deploy/bundles/$IMAGE_TAG/ /opt/rcnum/ && bash /opt/rcnum/deploy.sh $IMAGE_TAG"
       - name: Smoke test with a real question
         id: smoke
         run: graphrag/deploy/smoke.sh "${{ vars.PUBLIC_URL }}" --real
-      - name: Roll back
-        if: failure() && (steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure')
+      - name: Record the release in service (redeployed when a replacement instance boots)
+        run: printf '%s' "$IMAGE_TAG" | aws s3 cp - "s3://$BUCKET/deploy/current"
+      - name: Roll back (deployed, but the real question failed)
+        if: failure() && steps.smoke.outcome == 'failure'
         run: |
-          # failed halfway: restart the version that was running; deployed but broken: the previous one
-          mode=${{ steps.deploy.outcome == 'failure' && '--current' || '--rollback' }}
-          # shellcheck disable=SC2029  # mode is expanded here on purpose
-          ssh prod "cd '${{ vars.DEPLOY_PATH }}' && deploy/deploy.sh $mode"
-          graphrag/deploy/smoke.sh "${{ vars.PUBLIC_URL }}" --real
-          echo "::error::$TAG failed its smoke test and was rolled back."
+          bash run.sh "bash /opt/rcnum/deploy.sh --rollback"
+          echo "::error::$IMAGE_TAG failed its smoke test and was rolled back."

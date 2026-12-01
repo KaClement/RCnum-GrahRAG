@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs ON THE SERVER (called over SSH by .github/workflows/graphrag-deploy.yml, or by hand).
+# Self-hosted server only, run by hand (production on AWS uses deploy/aws/deploy.sh, see docs/AWS.md).
 #   deploy/deploy.sh v1.2.0      check out the tag, pull its images from the registry, restart, wait healthy
 #   deploy/deploy.sh --rollback  redeploy the previously deployed tag (the current one failed its smoke test)
 #   deploy/deploy.sh --current   redeploy the current tag (a deployment failed halfway)
