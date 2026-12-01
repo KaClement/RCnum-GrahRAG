@@ -2,13 +2,8 @@ import { useState } from "react";
 import type { Message } from "../chat/useAgentChat";
 import styles from "./MetricsPanel.module.css";
 
-// Service objectives for this session. Client-side only: they describe what this browser saw.
-const SLA = {
-  latencyMs: 30_000, // an answer should arrive within 30 s…
-  latencyShare: 0.95, // …for 95 % of the questions
-  successRate: 0.95,
-  groundedRate: 0.9,
-};
+// Reference line of the latency chart: an answer should arrive within 30 s.
+const SLA = { latencyMs: 30_000 };
 
 interface Row {
   id: number;
@@ -93,30 +88,6 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
       <span className={styles.tileLabel}>{label}</span>
       <span className={styles.tileValue}>{value}</span>
       {sub && <span className={styles.tileSub}>{sub}</span>}
-    </div>
-  );
-}
-
-function SlaRow({ label, target, actual }: { label: string; target: number; actual?: number }) {
-  const state = actual === undefined ? "none" : actual >= target ? "ok" : actual >= target - 0.1 ? "warn" : "bad";
-  const icon = { none: "–", ok: "✓", warn: "!", bad: "✕" }[state];
-  const word = { none: "Pas de données", ok: "Respecté", warn: "Proche", bad: "Non respecté" }[state];
-  return (
-    <div className={styles.sla}>
-      <div className={styles.slaHead}>
-        <span className={styles.slaLabel}>{label}</span>
-        <span className={`${styles.badge} ${styles[`badge_${state}`]}`}>
-          <span aria-hidden>{icon}</span> {word}
-        </span>
-      </div>
-      <div className={styles.meter} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((actual ?? 0) * 100)} aria-label={label}>
-        <div className={`${styles.meterFill} ${styles[`fill_${state}`]}`} style={{ width: `${(actual ?? 0) * 100}%` }} />
-        <div className={styles.meterTarget} style={{ left: `${target * 100}%` }} title={`Objectif ${fmtPct(target)}`} />
-      </div>
-      <div className={styles.slaFoot}>
-        <span>{fmtPct(actual)}</span>
-        <span>objectif {fmtPct(target)}</span>
-      </div>
     </div>
   );
 }
@@ -276,8 +247,6 @@ export default function MetricsPanel({ messages, onClose }: { messages: Message[
   const model = [...messages].reverse().find((m) => m.meta?.model)?.meta?.model;
 
   const successRate = finished.length ? done.length / finished.length : undefined;
-  const latencyOk = finished.length ? finished.filter((r) => r.status === "done" && r.ms! <= SLA.latencyMs).length / finished.length : undefined;
-  const groundedRate = done.length ? done.filter((r) => r.grounded !== false).length / done.length : undefined;
 
   return (
     <aside className={styles.panel} aria-label="Métriques de la session">
@@ -312,13 +281,6 @@ export default function MetricsPanel({ messages, onClose }: { messages: Message[
             {selected && selected.id !== rows.at(-1)?.id ? "Réponse sélectionnée" : "Dernière réponse"}
           </h4>
           <ToolBreakdown row={selected} />
-        </section>
-
-        <section className={styles.section}>
-          <h4 className={styles.sectionTitle}>Objectifs de service</h4>
-          <SlaRow label={`Réponse en moins de ${SLA.latencyMs / 1000} s`} target={SLA.latencyShare} actual={latencyOk} />
-          <SlaRow label="Taux de réussite" target={SLA.successRate} actual={successRate} />
-          <SlaRow label="Réponses fondées sur les registres" target={SLA.groundedRate} actual={groundedRate} />
         </section>
 
         <section className={styles.section}>

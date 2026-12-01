@@ -5,14 +5,13 @@ export default function Header() {
   return (
     <header>
       <div className="header-container">
-        <NavLink to="/" className="logo" aria-label="Accueil RCnum">
+        <NavLink to="/" className="logo" aria-label="Assistant RCnum">
           <img src={rcNumLogo} alt="" />
         </NavLink>
         <nav>
-          <NavLink to="/" end>
-            Accueil
-          </NavLink>
-          <NavLink to="/chat">Assistant</NavLink>
+          <a href="https://www.unige.ch/registresconseilge/" target="_blank" rel="noreferrer">
+            Le projet RCnum
+          </a>
         </nav>
       </div>
     </header>

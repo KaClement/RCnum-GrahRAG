@@ -4,7 +4,7 @@ import Footer from "./Footer";
 import Header from "./Header";
 
 export default function AppLayout() {
-  const isChat = useLocation().pathname.startsWith("/chat");
+  const isChat = useLocation().pathname === "/"; // the assistant is the landing page
   return (
     <>
       <Header />

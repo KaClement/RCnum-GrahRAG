@@ -15,6 +15,15 @@ const EXAMPLES = [
   "Que sait-on de Thivent Furjod ?",
   "Que décide le Conseil au sujet de la peste en 1546 ?",
   "Combien de séances le Conseil tient-il en janvier 1548 ?",
+  "Que demande Calvin au Conseil en 1546 ?",
+  "Pourquoi Pierre Ameaux est-il poursuivi par le Conseil ?",
+  "Que sait-on d'Ami Perrin et de sa famille ?",
+  "Quelles mesures le Conseil prend-il contre la sorcellerie ?",
+  "Comment le Conseil réglemente-t-il les tavernes et les jeux ?",
+  "Que décide le Conseil au sujet des fortifications de la ville ?",
+  "Quelles affaires Genève traite-t-elle avec Berne en 1547 ?",
+  "Que mentionnent les registres au sujet de la Corraterie ?",
+  "Comment le Conseil vient-il en aide aux pauvres de l'hôpital ?",
 ];
 
 function formatDate(iso: string | null): string {
@@ -152,7 +161,7 @@ export default function Chat() {
   const [params, setParams] = useSearchParams();
   const linkedQuestion = useRef<string | null>(null);
 
-  // Question links: /chat?q=... asks the question on arrival (shareable, linkable from other pages).
+  // Question links: /?q=... asks the question on arrival (shareable, linkable from other pages).
   // The ref stops React's development double-run of effects from asking it twice.
   useEffect(() => {
     const q = params.get("q")?.trim();

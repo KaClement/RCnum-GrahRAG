@@ -32,7 +32,7 @@ cp .env.example .env    # then set ANTHROPIC_API_KEY and RCNUM_MCP_API_KEY (keep
 make up                 # kg + mcp + agent + web
 ```
 
-- Web app: `http://localhost:8080` (assistant at `/chat`, question links `/chat?q=…`)
+- Web app: `http://localhost:8080` (the assistant is the landing page; question links `/?q=…`)
 - MCP server: `http://localhost:8000/mcp` (Streamable HTTP) · health: `/health`
 - SPARQL endpoint: `http://localhost:3030/rcnum/sparql` (read-only, local debugging)
 
@@ -81,7 +81,8 @@ SELECT ?date ?texte WHERE {
 
 ## Agent
 
-One agent, no orchestration graph: Claude (`claude-haiku-5-5` by default, the cheapest; switch with `RCNUM_AGENT_MODEL`) in a tool-use loop
+One agent, no orchestration graph: Claude (`claude-haiku-5-5` on the Claude API by default; in production Claude
+Haiku 4.5 on Amazon Bedrock, see [docs/AWS.md](docs/AWS.md); switch with `RCNUM_LLM_PROVIDER` and `RCNUM_AGENT_MODEL`) in a tool-use loop
 over the MCP tools (`src/rcnum_graphrag/agent/`). The earlier multi-agent designs
 (interpreter, RAG agent, SPARQL agent, judge, historian) collapse into this loop: the tools do
 the retrieval, the model decides which to call, reads the evidence and writes the answer.
