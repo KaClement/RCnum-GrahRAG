@@ -25,7 +25,7 @@ variable "host_project_tag" {
 variable "github_oidc_sub_prefix" {
   description = "Immutable subject prefix of this repository's GitHub OIDC tokens (gh api repos/OWNER/REPO/actions/oidc/customization/sub)"
   type        = string
-  default     = "repo:KaClement@108580560/RCnum-GrahRAG@1465371779"
+  default     = "repo:KaClement@108580560/rcnum-graph-rag@1465371779"
 }
 
 variable "site_address" {

@@ -1,6 +1,6 @@
 # RCnum Assistant: ask the Geneva council registers of Calvin's time
 
-[![deploy](https://github.com/KaClement/RCnum-GrahRAG/actions/workflows/graphrag-deploy.yml/badge.svg)](https://github.com/KaClement/RCnum-GrahRAG/actions/workflows/graphrag-deploy.yml)
+[![deploy](https://github.com/KaClement/rcnum-graph-rag/actions/workflows/graphrag-deploy.yml/badge.svg)](https://github.com/KaClement/rcnum-graph-rag/actions/workflows/graphrag-deploy.yml)
 
 **Live demo: [rcnum.clement-app.duckdns.org](https://rcnum.clement-app.duckdns.org)**
 
