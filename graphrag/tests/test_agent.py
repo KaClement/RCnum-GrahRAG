@@ -579,3 +579,45 @@ def test_cache_key_changes_with_the_data_release():
 
     a, b = Settings(kg_release="r1"), Settings(kg_release="r2")
     assert cache_key("Q ?", a) == cache_key(" q", a) != cache_key("Q ?", b)
+
+
+# --- answer language (interface switch FR / EN) ---------------------------------------
+async def test_answer_language_is_sent_after_the_question():
+    llm = FakeLLM(turn(text("ok")))
+    s = Settings(max_steps=10, fallbacks=False)
+    _ = [e async for e in run_agent(llm, FakeToolbox(), "Q ?", s, language="en")]
+    content = llm.calls[0]["messages"][-1]["content"]
+    assert content[0] == {"type": "text", "text": "Q ?"} and "<langue_de_reponse>anglais" in content[1]["text"]
+    plain = FakeLLM(turn(text("ok")))
+    _ = [e async for e in run_agent(plain, FakeToolbox(), "Q ?", s)]
+    assert plain.calls[0]["messages"][-1]["content"] == "Q ?", "no language: the language of the question"
+    assert plain.calls[0]["system"] == llm.calls[0]["system"], "same system prompt (and cache) for both languages"
+
+
+def test_api_messages_follow_the_language(app_factory):
+    with TestClient(app_factory(FakeLLM(), rate_limit_per_minute=1)) as http:
+        r = http.post("/api/ask", json={"question": "x" * 2001, "language": "en"})
+        assert r.status_code == 422 and "characters" in r.json()["detail"]
+        assert http.post("/api/ask", json={"question": "q", "language": "de"}).status_code == 422
+        assert "caractères" in http.post("/api/ask", json={"question": "x" * 2001}).json()["detail"]
+
+
+def test_api_reports_llm_errors_in_english(app_factory):
+    import anthropic
+    import httpx2
+
+    class Broken(FakeLLM):
+        def _stream(self, **params):
+            response = httpx2.Response(429, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+            raise anthropic.RateLimitError("slow down", response=response, body=None)
+
+    with TestClient(app_factory(Broken())) as http:
+        lines = http.post("/api/ask", json={"question": "Q ?", "language": "en"}).text.splitlines()
+    assert json.loads(lines[-1])["message"].startswith("The assistant is very busy")
+
+
+def test_cache_key_depends_on_the_language():
+    from rcnum_graphrag.agent.cache import cache_key
+
+    s = Settings(kg_release="r1")
+    assert cache_key("Q ?", s, "fr") != cache_key("Q ?", s, "en") != cache_key("Q ?", s)

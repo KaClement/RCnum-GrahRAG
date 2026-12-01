@@ -6,7 +6,8 @@
 
 The RCnum Assistant answers questions about the **Registres du Conseil de Genève (1545–1550)**, the minutes of
 the Geneva city council in the years of Calvin's Reformation: 1,448 sittings and 13,640 council items, in
-Middle French. Answers are short, in French, and cite the register, folio and date of every fact they use.
+Middle French. Answers are short, in French or English, and cite the register, folio and date of every fact
+they use.
 
 > Independent project built on the transcriptions of the [RCnum project](https://www.unige.ch/registresconseilge/)
 > (University of Geneva). Not affiliated with or endorsed by it.
@@ -22,6 +23,8 @@ their family and social links.
 - **Answers from the registers only.** This is a graph retrieval-augmented generation (GraphRAG) application:
   a Claude agent queries a knowledge graph with tools and writes from what it read, not from its general
   knowledge. The interface says so when an answer was given without consulting the registers.
+- **French or English.** A switch in the header changes the interface and the language of the answers. The
+  agent always searches the registers in French, and quotes the original text with a translation.
 - **Understands 16th-century spelling.** People and places are matched through their historical variants
   (*Corracterie* → Corraterie), and searches are accent-insensitive.
 - **Shows people's networks.** When a question names people from the index, an interactive graph of their
@@ -212,7 +215,7 @@ runs Claude Haiku 4.5 on Amazon Bedrock, which has not been through this evaluat
 | Agent | Python 3.12, FastAPI, Anthropic software development kit (SDK), MCP client; SQLite answer cache |
 | Tools | MCP server (Python MCP SDK), httpx to the SPARQL endpoint, RapidFuzz for spelling variants |
 | Data | Apache Jena Fuseki (TDB2), SPARQL 1.1; ingestion with rdflib and pySHACL |
-| Frontend | React, TypeScript, Vite, d3-force for the person graph, served by nginx |
+| Frontend | React, TypeScript, Vite, d3-force for the person graph, French and English interface, served by nginx |
 | Infrastructure | Terraform; Amazon Web Services (AWS): EC2 spot instance shared with another app, Elastic Container Registry (ECR), Simple Storage Service (S3), Systems Manager (SSM) Parameter Store and Run Command, Identity and Access Management (IAM) with GitHub OpenID Connect (OIDC), Bedrock; Caddy with Let's Encrypt |
 | Continuous integration and deployment (CI/CD) | GitHub Actions: tests, lint, model-visible snapshot, container smoke test, Trivy and dependency scans, gitleaks, evaluations, deploy with automatic rollback |
 | Observability (local) | OpenTelemetry traces to MLflow, Prometheus metrics, Grafana dashboard |
@@ -266,14 +269,14 @@ about $0.0025 for a simple two-step question on Bedrock. Runbook and first setup
 | Method | Path | |
 |---|---|---|
 | GET | `/api/health` | liveness, reveals no configuration |
-| POST | `/api/ask` | streamed agent answer (newline-delimited JSON: steps, text, sources, person graph) (`{"question", "history"}`) |
+| POST | `/api/ask` | streamed agent answer (newline-delimited JSON: steps, text, sources, person graph) (`{"question", "history", "language"}`, `language`: `fr` or `en`) |
 | POST | `/mcp` | MCP server (Streamable HTTP, bearer token), local or internal only |
 
 ## Caching
 
 | Layer | Key | Skips |
 |---|---|---|
-| 1. Answer | normalised opening question + model + system prompt + package version + data release | the whole agent run |
+| 1. Answer | normalised opening question + answer language + model + system prompt + package version + data release | the whole agent run |
 | 2. Prompt, across questions | tools + system prompt (about 5,400 tokens) | re-reading them at full price |
 | 3. Prompt, within a question | the conversation so far | re-reading earlier steps at full price |
 

@@ -29,6 +29,7 @@ from opentelemetry.trace import Span, StatusCode
 from ..telemetry import clip
 from .config import Settings
 from .llm import BudgetExhausted, CallBudget, model_options
+from .messages import message
 from .prompts import CONTEXT_LIMIT_NOTICE, STEP_LIMIT_NOTICE, SYSTEM_PROMPT
 from .tools import Toolbox, ToolOutcome, validate_arguments
 
@@ -42,8 +43,20 @@ UI_PREVIEW_CHARS = 6000
 # Tools whose results are knowledge from the graph (get_graph_schema only describes the model).
 EVIDENCE_TOOLS = frozenset({"search_registers", "get_sessions", "get_objet", "find_mentions", "describe_entity",
                             "sparql_query", "search_entities", "get_person_graph"})  # fmt: skip
-REFUSAL_ANSWER = "Je ne peux pas répondre à cette question."
-BUSY_MESSAGE = "L'assistant est très sollicité. Réessayez dans quelques minutes."
+REFUSAL_ANSWER = message("refusal")
+BUSY_MESSAGE = message("busy")
+# Language of the answer chosen in the interface, sent after the question (the system prompt stays the same,
+# so its cache is shared by both languages). Without it the model answers in the language of the question.
+ANSWER_LANGUAGE = {"fr": "français", "en": "anglais (English)"}
+
+
+def question_content(question: str, language: str | None) -> str | list[dict]:
+    if language not in ANSWER_LANGUAGE:
+        return question
+    tag = f"<langue_de_reponse>{ANSWER_LANGUAGE[language]}</langue_de_reponse>"
+    return [{"type": "text", "text": question}, {"type": "text", "text": tag}]
+
+
 # The system prompt carries its own cache breakpoint: tools + system (about 5,400 tokens) are then shared by
 # every question, while the top-level `cache_control` caches the growing conversation within one question.
 # Two breakpoints of the four allowed; Haiku 4.5 caches only prefixes of 4,096 tokens or more.
@@ -154,10 +167,11 @@ async def run_agent(
     history: list[dict] | None = None,
     trace_context: Context | None = None,
     budget: CallBudget | None = None,
+    language: str | None = None,
 ) -> AsyncIterator[dict]:
     messages: list[dict] = [
         *history_messages(history, settings.max_history_messages),
-        {"role": "user", "content": question},
+        {"role": "user", "content": question_content(question, language)},
     ]
     usage: Counter = Counter()
     sources: dict[str, dict] = {}
@@ -190,7 +204,7 @@ async def run_agent(
                             span.set_attribute("rcnum.budget_wait_ms", int(waited * 1000))
                     except BudgetExhausted:
                         log.warning("model-call budget exhausted at step %s", step)
-                        yield {"type": "error", "message": BUSY_MESSAGE}
+                        yield {"type": "error", "message": message("busy", language)}
                         return
                 try:
                     async with client.beta.messages.stream(**params) as stream:
@@ -209,7 +223,7 @@ async def run_agent(
         finally:
             _end_chat_span(span, response)
         if response is None:
-            yield {"type": "error", "message": "Le modèle a produit un appel d'outil invalide. Réessayez."}
+            yield {"type": "error", "message": message("invalid_tool_call", language)}
             return
 
         _add_usage(usage, response.usage)
@@ -217,10 +231,10 @@ async def run_agent(
         tool_uses = [b for b in response.content if b.type == "tool_use"]
 
         if response.stop_reason == "refusal":
-            yield _final(REFUSAL_ANSWER, sources, step, "refusal", usage, evidence)
+            yield _final(message("refusal", language), sources, step, "refusal", usage, evidence)
             return
         if response.stop_reason == "max_tokens" and tool_uses:
-            yield {"type": "error", "message": "La réponse du modèle a été tronquée. Reformulez la question."}
+            yield {"type": "error", "message": message("truncated", language)}
             return
         if response.stop_reason == "pause_turn":
             continue
@@ -281,7 +295,7 @@ async def run_agent(
             force_final = True
         messages.append({"role": "user", "content": results})
 
-    yield {"type": "error", "message": "Nombre maximal d'étapes atteint sans réponse."}
+    yield {"type": "error", "message": message("max_steps", language)}
 
 
 def _chat_span(settings: Settings, step: int, parent: Context | None) -> Span:

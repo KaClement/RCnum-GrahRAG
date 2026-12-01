@@ -14,15 +14,16 @@ import { select } from "d3-selection";
 import "d3-transition"; // adds .transition() to selections
 import { zoom, zoomIdentity, type ZoomBehavior } from "d3-zoom";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n, type Key } from "../../i18n";
 import type { GraphEdge, GraphNode, PersonGraph as GraphData } from "../../lib/agentApi";
 import styles from "./PersonGraph.module.css";
 
 // Neo4j Browser default palette (fill, border, caption colour)
-const KIND_STYLE: Record<GraphNode["kind"], { name: string; fill: string; stroke: string; text: string }> = {
-  person: { name: "Personne", fill: "#F79767", stroke: "#F36924", text: "#FFFFFF" },
-  surname: { name: "Patronyme", fill: "#57C7E3", stroke: "#23B3D7", text: "#2A2C34" },
-  group: { name: "Ensemble", fill: "#D9C8AE", stroke: "#C0A378", text: "#2A2C34" },
-  objet: { name: "Objet", fill: "#8DCC93", stroke: "#5DB665", text: "#2A2C34" },
+const KIND_STYLE: Record<GraphNode["kind"], { name: Key; fill: string; stroke: string; text: string }> = {
+  person: { name: "graph.person", fill: "#F79767", stroke: "#F36924", text: "#FFFFFF" },
+  surname: { name: "graph.surname", fill: "#57C7E3", stroke: "#23B3D7", text: "#2A2C34" },
+  group: { name: "graph.group", fill: "#D9C8AE", stroke: "#C0A378", text: "#2A2C34" },
+  objet: { name: "graph.objet", fill: "#8DCC93", stroke: "#5DB665", text: "#2A2C34" },
 };
 const RADIUS: Record<GraphNode["kind"], number> = { person: 26, surname: 22, group: 22, objet: 22 };
 const HEIGHT = 380;
@@ -52,6 +53,7 @@ function captionLines(label: string, r: number): string[] {
 const typeLabel = (t: string) => t.replace(/_/g, " ").toLowerCase();
 
 export default function PersonGraph({ graph }: { graph: GraphData }) {
+  const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const fitTransform = useRef(zoomIdentity);
@@ -271,7 +273,7 @@ export default function PersonGraph({ graph }: { graph: GraphData }) {
               className={styles.pill}
               style={{ background: KIND_STYLE[kind].fill, color: KIND_STYLE[kind].text }}
             >
-              {KIND_STYLE[kind].name} ({n})
+              {t(KIND_STYLE[kind].name)} ({n})
             </span>
           ))}
           {counts.types.map(([type, n]) => (
@@ -281,15 +283,15 @@ export default function PersonGraph({ graph }: { graph: GraphData }) {
           ))}
         </div>
         <div className={styles.actions}>
-          <button onClick={fit} title="Recentrer" aria-label="Recentrer">
+          <button onClick={fit} title={t("graph.fit")} aria-label={t("graph.fit")}>
             <svg viewBox="0 0 24 24" width="16" height="16">
               <path fill="currentColor" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm-7 7H3v4a2 2 0 0 0 2 2h4v-2H5v-4zM5 5h4V3H5a2 2 0 0 0-2 2v4h2V5zm14-2h-4v2h4v4h2V5a2 2 0 0 0-2-2zm0 16h-4v2h4a2 2 0 0 0 2-2v-4h-2v4z" />
             </svg>
           </button>
           <button
             onClick={() => setExpanded(!expanded)}
-            title={expanded ? "Réduire" : "Plein écran"}
-            aria-label={expanded ? "Réduire" : "Plein écran"}
+            title={expanded ? t("graph.collapse") : t("graph.expand")}
+            aria-label={expanded ? t("graph.collapse") : t("graph.expand")}
           >
             <svg viewBox="0 0 24 24" width="16" height="16">
               <path
@@ -305,27 +307,25 @@ export default function PersonGraph({ graph }: { graph: GraphData }) {
         </div>
       </div>
       <div className={styles.canvas}>
-        <svg ref={svgRef} width="100%" height={expanded ? "100%" : HEIGHT} role="img" aria-label="Graphe des personnes" />
+        <svg ref={svgRef} width="100%" height={expanded ? "100%" : HEIGHT} role="img" aria-label={t("graph.aria")} />
         {selected && <Inspector node={selected} onClose={() => setSelected(null)} />}
       </div>
-      <p className={styles.legend}>
-        Liens issus de l'index des personnes (1536-1544) ; « ? » : lien incertain dans l'index. Les objets sont reliés
-        à une personne quand l'annotation la désigne, sinon à son patronyme.
-      </p>
+      <p className={styles.legend}>{t("graph.legend")}</p>
     </div>
   );
 }
 
 function Inspector({ node, onClose }: { node: GraphNode; onClose: () => void }) {
+  const { t } = useI18n();
   const style = KIND_STYLE[node.kind];
   const entries = Object.entries(node.properties).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && !v.length));
   return (
     <div className={styles.inspector}>
       <div className={styles.inspectorHeader}>
         <span className={styles.pill} style={{ background: style.fill, color: style.text }}>
-          {style.name}
+          {t(style.name)}
         </span>
-        <button onClick={onClose} aria-label="Fermer">
+        <button onClick={onClose} aria-label={t("graph.close")}>
           <svg viewBox="0 0 24 24" width="14" height="14">
             <path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
           </svg>
@@ -338,7 +338,7 @@ function Inspector({ node, onClose }: { node: GraphNode; onClose: () => void }) 
             <td>{node.id}</td>
           </tr>
           <tr>
-            <th>libellé</th>
+            <th>{t("graph.label")}</th>
             <td>{node.label}</td>
           </tr>
           {entries.map(([key, value]) => (

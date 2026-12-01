@@ -33,7 +33,8 @@ from .cache import AnswerCache, cache_key, cacheable
 from .config import Settings
 from .graph import person_graph
 from .llm import CallBudget, make_client
-from .loop import BUSY_MESSAGE, run_agent, tracer
+from .loop import run_agent, tracer
+from .messages import Language, message
 from .tools import open_toolbox
 
 log = logging.getLogger("rcnum.agent")
@@ -54,6 +55,8 @@ class Turn(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1)
     history: list[Turn] = Field(default_factory=list, max_length=40)
+    # Language of the answer and of the messages; unset = the language of the question (French by default)
+    language: Language | None = None
 
 
 class RateLimiter:
@@ -148,18 +151,18 @@ def create_app(settings: Settings | None = None, llm: anthropic.AsyncAnthropic |
 
     @app.post("/api/ask")
     async def ask(body: AskRequest, request: Request) -> StreamingResponse:
-        question = body.question.strip()
+        question, lang = body.question.strip(), body.language
         if not question or len(question) > settings.max_question_chars:
             metrics.REJECTED.labels(reason="invalid").inc()
-            raise HTTPException(422, f"La question doit faire entre 1 et {settings.max_question_chars} caractères.")
+            raise HTTPException(422, message("question_length", lang, n=settings.max_question_chars))
         visitor = client_key(request)
         if not limiter.allow(visitor):
             metrics.REJECTED.labels(reason="rate_limit").inc()
-            raise HTTPException(429, "Trop de questions en peu de temps. Réessayez dans une minute.")
+            raise HTTPException(429, message("rate_limit", lang))
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         # A first question already answered: replayed, no model call, so outside the daily budgets.
         cache: AnswerCache | None = request.app.state.cache
-        key = cache_key(question, settings) if cache is not None and not body.history else None
+        key = cache_key(question, settings, lang) if cache is not None and not body.history else None
         if key and (events := cache.get(key)):
             metrics.ANSWER_CACHE.labels(result="hit").inc()
             return StreamingResponse(_replay(events), media_type="application/x-ndjson", headers=headers)
@@ -167,13 +170,13 @@ def create_app(settings: Settings | None = None, llm: anthropic.AsyncAnthropic |
             metrics.ANSWER_CACHE.labels(result="miss").inc()
         if spent := quota.exceeded(visitor):
             metrics.REJECTED.labels(reason=spent).inc()
-            raise HTTPException(429, "Le nombre de questions autorisé pour aujourd'hui est atteint. Revenez demain.")
+            raise HTTPException(429, message("daily_limit", lang))
         if slots.locked():
             metrics.REJECTED.labels(reason="busy").inc()
-            raise HTTPException(503, "L'assistant est très sollicité. Réessayez dans un instant.")
+            raise HTTPException(503, message("busy_now", lang))
         quota.record(visitor)
         history = [t.model_dump() for t in body.history]
-        run = Run(request.app.state.llm, settings, slots, request.app.state.budget, cache if key else None, key)
+        run = Run(request.app.state.llm, settings, slots, request.app.state.budget, cache if key else None, key, lang)
         return StreamingResponse(_stream(run, question, history), media_type="application/x-ndjson", headers=headers)
 
     return app
@@ -189,6 +192,7 @@ class Run:
     budget: CallBudget | None = None
     cache: AnswerCache | None = None
     cache_key: str | None = None
+    language: Language | None = None
 
 
 def _line(event: dict) -> bytes:
@@ -229,7 +233,9 @@ async def _stream(run: Run, question: str, history: list[dict]) -> AsyncIterator
         async with slots:
             try:
                 async with open_toolbox(settings) as toolbox:
-                    events = run_agent(llm, toolbox, question, settings, history, root_context, run.budget)
+                    events = run_agent(
+                        llm, toolbox, question, settings, history, root_context, run.budget, run.language
+                    )
                     async for event in events:
                         kind = event["type"]
                         if kind == "text":
@@ -267,7 +273,8 @@ async def _stream(run: Run, question: str, history: list[dict]) -> AsyncIterator
                 outcome = "error"
                 log.exception("agent run failed")
                 root.record_exception(exc)
-                yield (json.dumps({"type": "error", "message": _user_message(exc)}, ensure_ascii=False) + "\n").encode()
+                error = {"type": "error", "message": _user_message(exc, run.language)}
+                yield (json.dumps(error, ensure_ascii=False) + "\n").encode()
     finally:
         metrics.IN_FLIGHT.dec()
         metrics.QUESTIONS.labels(outcome=outcome).inc()
@@ -311,21 +318,21 @@ def _root_cause(exc: BaseException) -> BaseException:
     return exc
 
 
-def _user_message(exc: BaseException) -> str:
+def _user_message(exc: BaseException, language: str | None = None) -> str:
     exc = _root_cause(exc)
     if (
         isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError)
         or (isinstance(exc, TypeError) and "authentication method" in str(exc))
         or type(exc).__name__ in ("NoCredentialsError", "PartialCredentialsError", "NoRegionError")  # botocore
     ):
-        return "Le service de langage n'est pas configuré (clé API absente ou invalide)."
+        return message("not_configured", language)
     if isinstance(exc, anthropic.RateLimitError):
-        return BUSY_MESSAGE
+        return message("busy", language)
     if isinstance(exc, anthropic.APIStatusError) and exc.status_code >= 500:
-        return "Le service de langage est momentanément indisponible."
+        return message("unavailable", language)
     if isinstance(exc, anthropic.APIConnectionError):
-        return "Le service de langage est injoignable."
-    return "Une erreur interne est survenue."
+        return message("unreachable", language)
+    return message("internal", language)
 
 
 def main() -> None:

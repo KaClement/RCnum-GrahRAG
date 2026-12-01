@@ -1,6 +1,6 @@
 [project]
 name = "rcnum-graphrag"
-version = "0.2.0"
+version = "0.3.0"
 description = "GraphRAG over the Registres du Conseil de Genève (RCnum)"
 readme = "README.md"
 requires-python = ">=3.11"

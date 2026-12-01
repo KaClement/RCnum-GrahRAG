@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import type { Key, Lang } from "../../i18n";
 import {
   askAgent,
   type AgentEvent,
@@ -43,27 +44,21 @@ export interface Message {
     cancelled?: boolean;
     sparqlQueries?: number;
     firstAnswerMs?: number; // question sent -> first word of the answer on screen
+    cached?: boolean; // replayed from the answer cache
   };
 }
 
-const TOOL_STATUS: Record<string, string> = {
-  search_entities: "Identification des personnes et des lieux…",
-  search_registers: "Recherche dans les registres…",
-  get_sessions: "Consultation des séances…",
-  find_mentions: "Recherche des mentions…",
-  get_objet: "Lecture des procès-verbaux…",
-  describe_entity: "Consultation des fiches…",
-  get_graph_schema: "Préparation d'une requête…",
-  sparql_query: "Interrogation structurée des registres…",
-};
+type T = (key: Key, vars?: Record<string, string | number>) => string;
+const TOOL_STATUS = new Set(["search_entities", "search_registers", "get_sessions", "find_mentions", "get_objet",
+  "describe_entity", "get_graph_schema", "sparql_query"]);
 
 /** What the bot bubble shows while the agent works. */
-export function liveStatus(message: Message): string {
+export function liveStatus(message: Message, t: T): string {
   const last = message.steps?.at(-1);
-  const pending = last?.tools.find((t) => !t.result);
-  if (pending) return TOOL_STATUS[pending.name] ?? "Recherche…";
-  if (last?.tools.length) return "Analyse des documents…";
-  return "L'historien prépare son enquête…";
+  const pending = last?.tools.find((call) => !call.result);
+  if (pending) return TOOL_STATUS.has(pending.name) ? t(`status.${pending.name}` as Key) : t("status.searching");
+  if (last?.tools.length) return t("status.analysing");
+  return t("status.starting");
 }
 
 function applyEvent(message: Message, event: AgentEvent): Message {
@@ -127,6 +122,7 @@ function applyEvent(message: Message, event: AgentEvent): Message {
           grounded: event.grounded,
           sparqlQueries: event.sparql_queries,
           firstAnswerMs,
+          cached: event.cached,
         },
       };
     }
@@ -147,7 +143,7 @@ export function streamingAnswer(message: Message): string {
   return cut < 0 ? last.text : last.text.slice(0, cut).trimEnd();
 }
 
-export function useAgentChat() {
+export function useAgentChat(lang: Lang, t: T) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
@@ -183,14 +179,12 @@ export function useAgentChat() {
           meta: { ...m.meta, clientMs: Date.now() - (m.meta?.startedAt ?? Date.now()), ...extra },
         }));
       try {
-        await askAgent(question, history, (event) => update((m) => applyEvent(m, event)), abort.current.signal);
-        update((m) => (m.status === "running" ? { ...m, status: "error", text: "La réponse a été interrompue." } : m));
+        await askAgent(question, history, lang, (event) => update((m) => applyEvent(m, event)), t, abort.current.signal);
+        update((m) => (m.status === "running" ? { ...m, status: "error", text: t("error.interrupted") } : m));
         finish();
       } catch (error) {
         const aborted = error instanceof DOMException && error.name === "AbortError";
-        const text = aborted
-          ? "Question annulée."
-          : `Désolé, l'historien a rencontré un problème technique : ${(error as Error).message}`;
+        const text = aborted ? t("error.cancelled") : t("error.technical", { message: (error as Error).message });
         update((m) => ({ ...m, status: "error", text }));
         finish({ cancelled: aborted });
       } finally {
@@ -198,7 +192,7 @@ export function useAgentChat() {
         abort.current = null;
       }
     },
-    [busy, messages],
+    [busy, messages, lang, t],
   );
 
   const stop = useCallback(() => abort.current?.abort(), []);

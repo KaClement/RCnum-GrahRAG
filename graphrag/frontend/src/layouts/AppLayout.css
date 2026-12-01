@@ -79,6 +79,40 @@ nav a {
   text-decoration: none;
 }
 
+nav {
+  align-items: center;
+}
+
+/* FR | EN: language of the interface and of the answers */
+.lang-switch {
+  display: inline-flex;
+  border: 1px solid var(--primary-50);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.lang-switch button {
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0.2rem 0.65rem;
+  cursor: pointer;
+}
+
+.lang-switch button.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.lang-switch button:focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: -2px;
+}
+
 
 /* footer */
 footer {

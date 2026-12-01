@@ -38,9 +38,10 @@ def normalise(question: str) -> str:
     return re.sub(r"[\s?!.…]+$", "", text)
 
 
-def cache_key(question: str, settings: Settings) -> str:
+def cache_key(question: str, settings: Settings, language: str | None = None) -> str:
     parts = {
         "q": normalise(question),
+        "lang": language or "",
         "model": settings.model,
         "effort": settings.effort,
         "thinking": settings.thinking_budget,

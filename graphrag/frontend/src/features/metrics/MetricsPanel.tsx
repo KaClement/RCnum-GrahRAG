@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LOCALE, useI18n, type Key, type Lang } from "../../i18n";
 import type { Message } from "../chat/useAgentChat";
 import styles from "./MetricsPanel.module.css";
 
@@ -23,20 +24,12 @@ interface Row {
 // Queries made after the answer to draw the person graph (not tool calls of the agent).
 const PERSON_GRAPH = "__person_graph";
 
-// Plain-language names for the MCP tools (each one queries the knowledge graph).
-const TOOL_LABEL: Record<string, string> = {
-  sparql_query: "Requête SPARQL",
-  search_registers: "Recherche plein texte",
-  search_entities: "Recherche d'entités",
-  get_objet: "Lecture d'objet",
-  get_sessions: "Séances par date",
-  find_mentions: "Mentions d'entité",
-  describe_entity: "Fiche d'entité",
-  get_graph_schema: "Schéma du graphe",
-  get_person_graph: "Graphe de personnes",
-  find_persons_in_text: "Personnes dans un texte",
-  [PERSON_GRAPH]: "Graphe affiché",
-};
+// Plain-language names for the MCP tools (each one queries the knowledge graph), in i18n.tsx.
+const TOOLS = new Set(["sparql_query", "search_registers", "search_entities", "get_objet", "get_sessions", "find_mentions",
+  "describe_entity", "get_graph_schema", "get_person_graph", "find_persons_in_text"]);
+type T = (key: Key, vars?: Record<string, string | number>) => string;
+const toolLabel = (name: string, t: T) =>
+  name === PERSON_GRAPH ? t("tool.person_graph") : TOOLS.has(name) ? t(`tool.${name}` as Key) : name;
 
 function percentile(sorted: number[], p: number): number | undefined {
   if (!sorted.length) return undefined;
@@ -44,7 +37,7 @@ function percentile(sorted: number[], p: number): number | undefined {
 }
 
 const fmtS = (ms?: number) => (ms === undefined ? "—" : `${(ms / 1000).toFixed(1)} s`);
-const fmtN = (n: number) => n.toLocaleString("fr-CH");
+const fmtN = (n: number, lang: Lang) => n.toLocaleString(LOCALE[lang]);
 const fmtPct = (x?: number) => (x === undefined ? "—" : `${Math.round(x * 100)} %`);
 
 function rowsOf(messages: Message[]): Row[] {
@@ -93,9 +86,10 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
 }
 
 function LatencyChart({ rows }: { rows: Row[] }) {
+  const { t } = useI18n();
   const [hover, setHover] = useState<number | null>(null);
   const data = rows.filter((r) => r.ms !== undefined && r.status !== "running").slice(-24);
-  if (!data.length) return <p className={styles.empty}>Les latences apparaîtront après la première réponse.</p>;
+  if (!data.length) return <p className={styles.empty}>{t("metrics.latencyEmpty")}</p>;
 
   const W = 320;
   const H = 120;
@@ -108,7 +102,7 @@ function LatencyChart({ rows }: { rows: Row[] }) {
 
   return (
     <div className={styles.chartWrap}>
-      <svg viewBox={`0 0 ${W} ${H + 1}`} className={styles.chart} role="img" aria-label="Latence par question" onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${W} ${H + 1}`} className={styles.chart} role="img" aria-label={t("metrics.latency")} onMouseLeave={() => setHover(null)}>
         {[0.5, 1].map((f) => (
           <line key={f} x1={0} x2={W} y1={y(max * f)} y2={y(max * f)} className={styles.grid} />
         ))}
@@ -138,7 +132,7 @@ function LatencyChart({ rows }: { rows: Row[] }) {
             <strong>{fmtS(h.ms)}</strong> · {h.question.length > 48 ? `${h.question.slice(0, 48)}…` : h.question}
           </>
         ) : (
-          <span className={styles.muted}>Survolez une barre pour le détail</span>
+          <span className={styles.muted}>{t("metrics.latencyHover")}</span>
         )}
       </div>
     </div>
@@ -146,12 +140,12 @@ function LatencyChart({ rows }: { rows: Row[] }) {
 }
 
 function ToolBreakdown({ row }: { row?: Row }) {
-  if (!row) return <p className={styles.empty}>Le détail apparaîtra après la première question.</p>;
+  const { t } = useI18n();
+  if (!row) return <p className={styles.empty}>{t("metrics.breakdownEmpty")}</p>;
   const entries = Object.entries(row.tools).sort(
     (a, b) => b[1].queries - a[1].queries || b[1].calls - a[1].calls || a[0].localeCompare(b[0]),
   );
   const max = Math.max(1, ...entries.map(([, t]) => t.queries));
-  const plural = (n: number) => (n > 1 ? "s" : "");
   return (
     <>
       <p className={styles.forQuestion} title={row.question}>
@@ -160,39 +154,39 @@ function ToolBreakdown({ row }: { row?: Row }) {
       <div className={styles.toolStats}>
         <div>
           <span className={styles.toolStatValue}>{row.queries}</span>
-          <span className={styles.toolStatLabel}>requête{plural(row.queries)} SPARQL</span>
+          <span className={styles.toolStatLabel}>{t("metrics.sparqlQueries")}</span>
         </div>
         <div>
           <span className={styles.toolStatValue}>{row.calls}</span>
-          <span className={styles.toolStatLabel}>appel{plural(row.calls)} d'outils</span>
+          <span className={styles.toolStatLabel}>{t("metrics.toolCallsShort")}</span>
         </div>
         <div>
           <span className={styles.toolStatValue}>{row.steps ?? "—"}</span>
-          <span className={styles.toolStatLabel}>étape{plural(row.steps ?? 0)}</span>
+          <span className={styles.toolStatLabel}>{t("metrics.steps")}</span>
         </div>
       </div>
       {entries.length === 0 ? (
-        <p className={styles.empty}>{row.status === "running" ? "En cours…" : "Aucune requête au graphe pour cette réponse."}</p>
+        <p className={styles.empty}>{row.status === "running" ? t("metrics.inProgress") : t("metrics.noQuery")}</p>
       ) : (
         <>
           <div className={styles.toolHead}>
-            <span>Outil</span>
-            <span>Requêtes SPARQL</span>
+            <span>{t("metrics.tool")}</span>
+            <span>{t("metrics.sparql")}</span>
           </div>
           <ul className={styles.toolBars}>
-            {entries.map(([name, t]) => (
-              <li key={name} title={name === PERSON_GRAPH ? "Requêtes faites après la réponse pour dessiner le graphe" : name}>
+            {entries.map(([name, tool]) => (
+              <li key={name} title={name === PERSON_GRAPH ? t("metrics.graphQueriesTitle") : name}>
                 <span className={styles.toolName}>
-                  {TOOL_LABEL[name] ?? name}
-                  {t.calls > 1 && <span className={styles.toolCalls}> ×{t.calls}</span>}
+                  {toolLabel(name, t)}
+                  {tool.calls > 1 && <span className={styles.toolCalls}> ×{tool.calls}</span>}
                 </span>
                 <span className={styles.toolTrack}>
                   <span
                     className={`${styles.toolFill} ${name === "sparql_query" ? styles.toolFillSparql : ""}`}
-                    style={{ width: `${(t.queries / max) * 100}%` }}
+                    style={{ width: `${(tool.queries / max) * 100}%` }}
                   />
                 </span>
-                <span className={styles.toolCount}>{t.queries}</span>
+                <span className={styles.toolCount}>{tool.queries}</span>
               </li>
             ))}
           </ul>
@@ -200,21 +194,17 @@ function ToolBreakdown({ row }: { row?: Row }) {
       )}
       {row.toolErrors > 0 && (
         <p className={styles.caption}>
-          {row.toolErrors} appel{plural(row.toolErrors)} en erreur (relancé{plural(row.toolErrors)} par l'agent)
+          {t("metrics.toolErrors", { n: row.toolErrors })}
         </p>
       )}
     </>
   );
 }
 
-const STATUS_LABEL: Record<Row["status"], string> = {
-  running: "En cours",
-  done: "Réussie",
-  error: "Échec",
-  cancelled: "Annulée",
-};
 
 export default function MetricsPanel({ messages, onClose }: { messages: Message[]; onClose: () => void }) {
+  const { lang, t } = useI18n();
+  const n = (x: number) => fmtN(x, lang);
   const rows = rowsOf(messages);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selected = rows.find((r) => r.id === selectedId) ?? rows.at(-1);
@@ -249,16 +239,16 @@ export default function MetricsPanel({ messages, onClose }: { messages: Message[
   const successRate = finished.length ? done.length / finished.length : undefined;
 
   return (
-    <aside className={styles.panel} aria-label="Métriques de la session">
+    <aside className={styles.panel} aria-label={t("metrics.aria")}>
       <header className={styles.header}>
         <div>
-          <h3 className={styles.title}>Métriques</h3>
+          <h3 className={styles.title}>{t("metrics.title")}</h3>
           <p className={styles.subtitle}>
             {running && <span className={styles.liveDot} aria-hidden />}
-            {running ? "Question en cours · " : ""}Session en cours{model ? ` · ${model}` : ""}
+            {running ? t("metrics.running") : ""}{t("metrics.session")}{model ? ` · ${model}` : ""}
           </p>
         </div>
-        <button className={styles.close} onClick={onClose} aria-label="Fermer">
+        <button className={styles.close} onClick={onClose} aria-label={t("metrics.close")}>
           <svg viewBox="0 0 24 24" width="20" height="20">
             <path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
           </svg>
@@ -267,45 +257,45 @@ export default function MetricsPanel({ messages, onClose }: { messages: Message[
 
       <div className={styles.body}>
         <section className={styles.tiles}>
-          <Tile label="Questions" value={fmtN(rows.length)} sub={rows.length - finished.length ? `${rows.length - finished.length} en cours ou annulée(s)` : undefined} />
-          <Tile label="Réussies" value={fmtN(done.length)} sub={finished.length ? `${fmtPct(successRate)} des terminées` : undefined} />
-          <Tile label="Premier mot (médiane)" value={fmtS(percentile(firstWord, 0.5))} sub={firstWord.length ? `p95 ${fmtS(percentile(firstWord, 0.95))}` : undefined} />
-          <Tile label="Réponse complète (médiane)" value={fmtS(percentile(lat, 0.5))} sub={lat.length ? `p95 ${fmtS(percentile(lat, 0.95))}` : undefined} />
-          <Tile label="Jetons" value={fmtN(totalTokens)} sub={done.length ? `~${fmtN(Math.round(totalTokens / done.length))} / réponse` : undefined} />
-          <Tile label="Requêtes SPARQL" value={fmtN(totalSparql)} sub={rows.length ? `${(totalSparql / rows.length).toFixed(1)} / question` : undefined} />
-          <Tile label="Appels d'outils" value={fmtN(totalCalls)} sub={rows.length ? `${(totalCalls / rows.length).toFixed(1)} / question` : undefined} />
+          <Tile label={t("metrics.questions")} value={n(rows.length)} sub={rows.length - finished.length ? t("metrics.questionsSub", { n: rows.length - finished.length }) : undefined} />
+          <Tile label={t("metrics.succeeded")} value={n(done.length)} sub={finished.length ? t("metrics.succeededSub", { pct: fmtPct(successRate) }) : undefined} />
+          <Tile label={t("metrics.firstWord")} value={fmtS(percentile(firstWord, 0.5))} sub={firstWord.length ? `p95 ${fmtS(percentile(firstWord, 0.95))}` : undefined} />
+          <Tile label={t("metrics.fullAnswer")} value={fmtS(percentile(lat, 0.5))} sub={lat.length ? `p95 ${fmtS(percentile(lat, 0.95))}` : undefined} />
+          <Tile label={t("metrics.tokens")} value={n(totalTokens)} sub={done.length ? t("metrics.perAnswer", { n: n(Math.round(totalTokens / done.length)) }) : undefined} />
+          <Tile label={t("metrics.sparql")} value={n(totalSparql)} sub={rows.length ? t("metrics.perQuestion", { n: (totalSparql / rows.length).toFixed(1) }) : undefined} />
+          <Tile label={t("metrics.toolCalls")} value={n(totalCalls)} sub={rows.length ? t("metrics.perQuestion", { n: (totalCalls / rows.length).toFixed(1) }) : undefined} />
         </section>
 
         <section className={styles.section}>
           <h4 className={styles.sectionTitle}>
-            {selected && selected.id !== rows.at(-1)?.id ? "Réponse sélectionnée" : "Dernière réponse"}
+            {selected && selected.id !== rows.at(-1)?.id ? t("metrics.selectedAnswer") : t("metrics.lastAnswer")}
           </h4>
           <ToolBreakdown row={selected} />
         </section>
 
         <section className={styles.section}>
-          <h4 className={styles.sectionTitle}>Latence par question</h4>
+          <h4 className={styles.sectionTitle}>{t("metrics.latency")}</h4>
           <LatencyChart rows={rows} />
         </section>
 
         <section className={styles.section}>
-          <h4 className={styles.sectionTitle}>Consommation de jetons</h4>
+          <h4 className={styles.sectionTitle}>{t("metrics.tokenUse")}</h4>
           <dl className={styles.tokens}>
-            <div><dt>Entrée</dt><dd>{fmtN(usage.input)}</dd></div>
-            <div><dt>Lus en cache</dt><dd>{fmtN(usage.cacheRead)}</dd></div>
-            <div><dt>Écrits en cache</dt><dd>{fmtN(usage.cacheWrite)}</dd></div>
-            <div><dt>Sortie</dt><dd>{fmtN(usage.output)}</dd></div>
+            <div><dt>{t("metrics.input")}</dt><dd>{n(usage.input)}</dd></div>
+            <div><dt>{t("metrics.cacheRead")}</dt><dd>{n(usage.cacheRead)}</dd></div>
+            <div><dt>{t("metrics.cacheWrite")}</dt><dd>{n(usage.cacheWrite)}</dd></div>
+            <div><dt>{t("metrics.output")}</dt><dd>{n(usage.output)}</dd></div>
           </dl>
-          <div className={styles.cacheBar} title="Part des jetons d'entrée servis par le cache">
+          <div className={styles.cacheBar} title={t("metrics.cacheShareTitle")}>
             <div style={{ width: `${(cacheShare ?? 0) * 100}%` }} />
           </div>
-          <p className={styles.caption}>Taux de cache : {fmtPct(cacheShare)} des jetons d'entrée</p>
+          <p className={styles.caption}>{t("metrics.cacheShare", { pct: fmtPct(cacheShare) })}</p>
         </section>
 
         <section className={styles.section}>
-          <h4 className={styles.sectionTitle}>Historique</h4>
+          <h4 className={styles.sectionTitle}>{t("metrics.history")}</h4>
           {rows.length === 0 ? (
-            <p className={styles.empty}>Aucune question pour l'instant.</p>
+            <p className={styles.empty}>{t("metrics.noQuestion")}</p>
           ) : (
             <ul className={styles.log}>
               {[...rows].reverse().map((r) => (
@@ -318,13 +308,13 @@ export default function MetricsPanel({ messages, onClose }: { messages: Message[
                   role="button"
                   aria-pressed={selected?.id === r.id}
                 >
-                  <span className={`${styles.status} ${styles[`status_${r.status}`]}`}>{STATUS_LABEL[r.status]}</span>
+                  <span className={`${styles.status} ${styles[`status_${r.status}`]}`}>{t(`metrics.status.${r.status}` as Key)}</span>
                   <span className={styles.logQuestion} title={r.question}>{r.question}</span>
                   <span className={styles.logMeta}>
                     {r.status === "running" ? "…" : fmtS(r.ms)}
-                    {r.firstWordMs !== undefined && ` (1er mot ${fmtS(r.firstWordMs)})`}
-                    {r.tokens > 0 && ` · ${fmtN(r.tokens)} j.`}
-                    {` · ${r.queries} SPARQL · ${r.calls} appel${r.calls > 1 ? "s" : ""}`}
+                    {r.firstWordMs !== undefined && ` (${t("metrics.firstWordShort", { s: fmtS(r.firstWordMs) })})`}
+                    {r.tokens > 0 && ` · ${t("metrics.tokensShort", { n: n(r.tokens) })}`}
+                    {` · ${r.queries} SPARQL · ${t("metrics.calls", { n: r.calls })}`}
                   </span>
                 </li>
               ))}

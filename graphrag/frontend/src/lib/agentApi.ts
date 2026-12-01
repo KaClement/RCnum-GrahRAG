@@ -1,4 +1,5 @@
 // Client for the agent API: POST /api/ask streams NDJSON events (see src/rcnum_graphrag/agent/loop.py).
+import type { Key, Lang } from "../i18n";
 
 export interface Source {
   objet: string;
@@ -65,6 +66,7 @@ export type AgentEvent =
       usage: Usage;
       elapsed_ms: number;
       sparql_queries?: number; // all SPARQL queries for this answer, person graph included
+      cached?: boolean; // replayed from the answer cache
     }
   | ({ type: "graph" } & PersonGraph)
   | { type: "error"; message: string };
@@ -81,24 +83,23 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 export async function askAgent(
   question: string,
   history: HistoryTurn[],
+  language: Lang, // language of the answer (and of the server's error messages)
   onEvent: (event: AgentEvent) => void,
+  t: (key: Key, vars?: Record<string, string | number>) => string,
   signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`${API_BASE}/api/ask`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, history }),
+    body: JSON.stringify({ question, history, language }),
     signal,
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    const fallback =
-      response.status === 429
-        ? "Trop de questions en peu de temps. Réessayez dans une minute."
-        : `Erreur ${response.status}`;
-    throw new Error(body.detail || fallback);
+    const fallback = response.status === 429 ? t("error.tooMany") : t("error.http", { status: response.status });
+    throw new Error(typeof body.detail === "string" ? body.detail : fallback);
   }
-  if (!response.body) throw new Error("Le flux n'est pas pris en charge par ce navigateur.");
+  if (!response.body) throw new Error(t("error.noStream"));
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8");
